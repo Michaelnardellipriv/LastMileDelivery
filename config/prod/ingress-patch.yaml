@@ -1,0 +1,9 @@
+# Nome vero del cliente al posto di quello di TEST. Il certificato lo chiede cert-manager a
+# Let's Encrypt come in TEST (annotazione cluster-issuer in k8s/base/ingress.yaml) e lo
+# mette nel Secret lastmile-tls del namespace lastmile-prod, rinnovandolo prima che scada.
+- op: replace
+  path: /spec/rules/0/host
+  value: lastmile.veloce24.example
+- op: replace
+  path: /spec/tls/0/hosts/0
+  value: lastmile.veloce24.example

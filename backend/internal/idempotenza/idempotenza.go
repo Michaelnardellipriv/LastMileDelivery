@@ -76,7 +76,7 @@ func (reg *Registro) PuliziaPeriodica(ctx context.Context) {
 		}
 	}
 }
-
+//funzione che implementa il meccanismo dell'idempotenza 
 func (reg *Registro) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		chiave := r.Header.Get("Idempotency-Key")

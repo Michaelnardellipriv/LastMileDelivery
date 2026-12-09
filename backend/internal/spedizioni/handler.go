@@ -46,6 +46,11 @@ func (h *Handler) dettaglio(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) aggiungiNota(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloOperatoreOCorriere(identita.DalContesto(r.Context()), "scrivere note"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
 		return
@@ -141,6 +146,12 @@ func (h *Handler) elenca(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) crea(w http.ResponseWriter, r *http.Request) {
+	// il ruolo si controlla prima di leggere e validare il corpo: chi non può creare
+	// spedizioni riceve 403 (tracciato nel log di audit), non le regole dei campi
+	if err := soloOperatore(identita.DalContesto(r.Context()), "creare una spedizione"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaCrea
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return
@@ -166,6 +177,11 @@ func (h *Handler) crea(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) modificaDati(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloOperatore(identita.DalContesto(r.Context()), "modificare i dati di una spedizione"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
 		return
@@ -189,6 +205,11 @@ func (h *Handler) modificaDati(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) assegna(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloOperatore(identita.DalContesto(r.Context()), "assegnare una spedizione"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
 		return
@@ -217,6 +238,11 @@ func (h *Handler) registraTentativo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// ruolo prima del corpo, come in crea
+	if err := soloCorriere(identita.DalContesto(r.Context())); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaTentativo
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return
@@ -238,6 +264,11 @@ func (h *Handler) registraTentativo(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) cambiaStato(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
+		return
+	}
+	// ruolo prima del corpo, come in crea
+	if err := soloOperatoreOCorriere(identita.DalContesto(r.Context()), "cambiare lo stato"); err != nil {
+		httpx.RispondiErrore(w, r, err)
 		return
 	}
 	var req richiestaStato

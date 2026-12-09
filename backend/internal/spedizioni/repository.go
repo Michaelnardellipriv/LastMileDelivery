@@ -385,13 +385,14 @@ func (r *Repository) Aggiorna(ctx context.Context, ambito database.Ambito, id in
 			id_indirizzo_ritiro          = COALESCE($9, id_indirizzo_ritiro),
 			id_indirizzo_spedizione      = COALESCE($10, id_indirizzo_spedizione),
 			dataora_richiesta_spedizione = COALESCE($11, dataora_richiesta_spedizione),
+			cod_ordine                   = COALESCE($12, cod_ordine),
 			-- data e ora del ritiro: le registra il sistema al primo passaggio in 'ritirata'
 			ritirata_il                  = CASE WHEN $2::stato_spedizione = 'ritirata' THEN COALESCE(ritirata_il, now())
 			                                    ELSE ritirata_il END
 		WHERE id = $1`,
 		id, string(m.NuovoStato), idAssegnazione, m.Annulla, autore.ID,
 		d.IsReso, d.IDClienteMittente, d.IDClienteDestinatario,
-		d.IDIndirizzoRitiro, d.IDIndirizzoSpedizione, d.DataoraRichiesta)
+		d.IDIndirizzoRitiro, d.IDIndirizzoSpedizione, d.DataoraRichiesta, d.CodOrdine)
 	if err != nil {
 		return Spedizione{}, false, traduciErrore(err)
 	}
@@ -508,7 +509,7 @@ func perID(ctx context.Context, q interrogabile, id int64) (Spedizione, error) {
 		       -- tentativo di consegna fallito dopo l'ultimo passaggio a "in consegna"
 		       EXISTS (SELECT 1 FROM tentativi t
 		               WHERE t.id_spedizione = s.id AND t.tipo = 'consegna'
-		                 AND t.effettuato_il >= (SELECT max(c.modificato_il) FROM cambiamenti_spedizioni c
+		                 AND t.effettuato_il >= (SELECT max(c.data_ora_cambiamento) FROM cambiamenti_spedizioni c
 		                                         WHERE c.id_spedizione = s.id AND c.valore_nuovo ->> 'stato' = 'in consegna'))
 		FROM spedizioni s
 		LEFT JOIN assegnazioni a ON a.id = s.id_assegnazione_corrente
@@ -671,7 +672,7 @@ const joinCondizioniElenco = `
 		LEFT JOIN assegnazioni a ON a.id = s.id_assegnazione_corrente
 		LEFT JOIN impostazioni imp ON imp.id_sede = s.id_sede
 		LEFT JOIN LATERAL (
-		    SELECT max(c.modificato_il) AS conclusa_il
+		    SELECT max(c.data_ora_cambiamento) AS conclusa_il
 		    FROM cambiamenti_spedizioni c
 		    WHERE c.id_spedizione = s.id AND c.valore_nuovo ->> 'stato' = s.stato::text
 		) ch ON s.stato IN ('consegnata', 'non consegnata', 'persa', 'annullata')`
@@ -1046,11 +1047,11 @@ func (r *Repository) Storico(ctx context.Context, ambito database.Ambito, id int
 	}
 
 	righe, err := db.Query(ctx, `
-		SELECT c.id, c.operazione::text, c.valore_vecchio, c.valore_nuovo, c.modificato_il,
+		SELECT c.id, c.operazione::text, c.valore_vecchio, c.valore_nuovo, c.data_ora_cambiamento,
 		       c.id_operatore, c.id_corriere
 		FROM cambiamenti_spedizioni c
 		WHERE c.id_spedizione = $1
-		ORDER BY c.modificato_il, c.id`, id)
+		ORDER BY c.data_ora_cambiamento, c.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1114,7 +1115,67 @@ func (r *Repository) Storico(ctx context.Context, ambito database.Ambito, id int
 	for i := range voci {
 		voci[i].NomeAutore, voci[i].CognomeAutore = nomi.nomeAutore(voci[i].IDOperatore, voci[i].IDCorriere)
 	}
+	if err := indirizziInChiaro(ctx, db, voci); err != nil {
+		return nil, err
+	}
 	return voci, nil
+}
+
+// campiIndirizzo: nello storico le colonne id_indirizzo_* diventano l'indirizzo in chiaro
+// (via, civico, CAP), così chi legge vede da dove a dove è cambiato, non due numeri.
+var campiIndirizzo = map[string]string{
+	"id_indirizzo_ritiro":     "indirizzo_ritiro",
+	"id_indirizzo_spedizione": "indirizzo_spedizione",
+}
+
+func indirizziInChiaro(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, voci []VoceStorico) error {
+	var ids []int64
+	for _, v := range voci {
+		for _, valori := range []map[string]any{v.ValoreVecchio, v.ValoreNuovo} {
+			for campo := range campiIndirizzo {
+				if n, ok := valori[campo].(float64); ok {
+					ids = append(ids, int64(n))
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	righe, err := db.Query(ctx, `
+		SELECT id, btrim(via || ' ' || civico) || COALESCE(', ' || cod_postale, '')
+		FROM indirizzi WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	defer righe.Close()
+	testi := map[int64]string{}
+	for righe.Next() {
+		var id int64
+		var testo string
+		if err := righe.Scan(&id, &testo); err != nil {
+			return err
+		}
+		testi[id] = testo
+	}
+	if err := righe.Err(); err != nil {
+		return err
+	}
+	for _, v := range voci {
+		for _, valori := range []map[string]any{v.ValoreVecchio, v.ValoreNuovo} {
+			for campo, inChiaro := range campiIndirizzo {
+				if n, ok := valori[campo].(float64); ok {
+					if testo, trovato := testi[int64(n)]; trovato {
+						delete(valori, campo)
+						valori[inChiaro] = testo
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 var _ archivio = (*Repository)(nil)

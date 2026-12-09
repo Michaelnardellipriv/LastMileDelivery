@@ -17,25 +17,38 @@ type CORS struct {
 	tutte   bool
 	origini map[string]bool
 }
-
+//funzione che popola gli url passati nella struct per il cors capendo se sono validi o no 
 func NuovoCORS(valore string) (*CORS, error) {
+	//verifico che non mi è stato dato un valore di cors vuoto
 	if strings.TrimSpace(valore) == "" {
 		return nil, fmt.Errorf("CORS_ORIGIN non impostata: indicare l'origine del frontend, es. http://localhost:5173")
 	}
+	//creo una nuova struct CORS di cui assegno l'indirizzo di memoria a c e inizializzo l'attributo origini come vuoto 
+	//origini è una hashmap che contiene l'url per il cors e come valore un boolean vero o falso per vedere se è abilitato oppure no
 	c := &CORS{origini: map[string]bool{}}
+
+	//ciclo sulla stringa con gli url di cors separati dalla , e se c'è un * vuol dire tutte le origini consentite 
 	for _, o := range strings.Split(valore, ",") {
 		o = strings.TrimSpace(o)
 		if o == "*" {
 			c.tutte = true
+			//salto l'iterazione e passo alla successiva 
 			continue
 		}
+		//scompone la stringa o nei suoi componenti (protocollo, host, percorso, ecc.) dentro la struct u
 		u, err := url.Parse(o)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return nil, fmt.Errorf("CORS_ORIGIN: %q non è un'origine valida, es. http://localhost:5173", o)
 		}
+		/*u.Path != "": rifiuta percorsi o barre finali (es. /app oppure /).
+		u.RawQuery != "": rifiuta parametri query (es. ?foo=bar).
+		u.Fragment != "": rifiuta ancore (es. #sezione).
+		u.User != nil: rifiuta credenziali inserite nell'URL
+		*/
 		if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 			return nil, fmt.Errorf("CORS_ORIGIN: %q non deve avere percorso né barra finale, usare %s://%s", o, u.Scheme, u.Host)
 		}
+		//se va tutto a buon fine mette l'url in quelli accettati con protocollo (http) e host (localhost:3000)
 		c.origini[u.Scheme+"://"+u.Host] = true
 	}
 	return c, nil

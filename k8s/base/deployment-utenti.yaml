@@ -13,14 +13,19 @@ spec:
   template:
     metadata: { labels: { app: utenti } }
     spec:
-      # parte quando il suo database accetta connessioni (l'immagine del db ha pg_isready)
+      # parte quando il suo database accetta connessioni. Il database è fuori dal cluster
+      # (servizio gestito o server a parte): l'indirizzo è il DATABASE_URL di utenti-secret
       initContainers:
         - name: aspetta-db
-          image: localhost:32000/lastmile/db-globale:2.4.0
-          command: ["sh", "-c", "until pg_isready -h db-globale-svc -p 5432; do echo 'database globale non ancora pronto'; sleep 2; done"]
+          image: postgres:16-alpine   # solo per pg_isready
+          envFrom:
+            - secretRef: { name: utenti-secret }
+          command: ["sh", "-c", "until pg_isready -q -d \"$DATABASE_URL\"; do echo 'database globale non ancora raggiungibile'; sleep 2; done"]
       containers:
         - name: utenti
-          image: localhost:32000/lastmile/utenti:2.5.0
+          # registry e tag (la versione, uguale in ogni ambiente) li mette l'ambiente:
+          # images in config/test/kustomization.yaml e config/prod/kustomization.yaml
+          image: lastmile/utenti
           ports: [{ containerPort: 8080 }]
           envFrom:
             - configMapRef: { name: backend-config }       # URL_SERVIZIO_SPEDIZIONI, LISTEN_ADDR...

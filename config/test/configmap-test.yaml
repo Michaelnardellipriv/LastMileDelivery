@@ -1,0 +1,24 @@
+# Valori dell'ambiente TEST su Kubernetes (non sensibili). La leggono tutti e due i
+# microservizi (ognuno usa le variabili che gli servono).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  LISTEN_ADDR: "0.0.0.0:8080"
+  CORS_ORIGIN: "https://lastmile.test"
+  # in TEST si entra solo con il login: niente header X-Id-* di sviluppo
+  IDENTITA_HEADER_SVILUPPO: "disattiva"
+  # dove trova l'altro servizio per le chiamate /interno (DNS interno del cluster)
+  URL_SERVIZIO_UTENTI: "http://utenti-svc:8080"
+  URL_SERVIZIO_SPEDIZIONI: "http://spedizioni-svc:8080"
+  DURATA_TOKEN: "15m"
+  DURATA_SESSIONE: "12h"
+  # pagina del frontend a cui punta il link della mail di recupero password (+ ?token=...)
+  LINK_RECUPERO_PASSWORD: "https://lastmile.test/"
+  # FACOLTATIVO, server di posta (credenziali dei nuovi account, recupero password): senza
+  # SMTP_HOST le mail non partono. Utente e password vanno in utenti-secret
+  # (config/test/secret-example-test.yaml).
+  # SMTP_HOST: "smtp.veloce24.example"
+  # SMTP_PORT: "587"
+  # SMTP_MITTENTE: "noreply@lastmile.test"

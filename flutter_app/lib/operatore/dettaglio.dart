@@ -118,6 +118,17 @@ class _DettaglioSpedizioneState extends State<DettaglioSpedizione> {
     await _carica();
   }
 
+  Future<void> _modificaDati() async {
+    final fatto = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DialogoDati(api: api, spedizione: _s!),
+    );
+    if (fatto != true || !mounted) return;
+    avviso(context, 'Dati aggiornati: la modifica è nello storico');
+    widget.alCambio?.call();
+    await _carica();
+  }
+
   Future<void> _reso(bool reso) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -195,6 +206,12 @@ class _DettaglioSpedizioneState extends State<DettaglioSpedizione> {
               icon: const Icon(Icons.swap_horiz),
               label: const Text('Cambia stato'),
             ),
+            // sempre disponibile: dopo il ritiro risponde il backend (409) e la finestra lo mostra
+            FilledButton.tonalIcon(
+              onPressed: _invio ? null : _modificaDati,
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Modifica dati'),
+            ),
             FilledButton.tonalIcon(
               onPressed: _invio ? null : _assegna,
               icon: const Icon(Icons.person_add_alt),
@@ -221,7 +238,7 @@ class _DettaglioSpedizioneState extends State<DettaglioSpedizione> {
     final p = _posizione;
     return Sezione('Posizione del corriere', [
       if (p == null)
-        const Text('Il corriere non ha ancora inviato una posizione (avvia il simulatore per vederla).')
+        const Text('Il corriere non ha ancora inviato una posizione: arriva quando apre l\'app con una spedizione in consegna.')
       else ...[
         Riga('Corriere', p.nomeCompleto),
         Riga('Coordinate', '${p.latitudine.toStringAsFixed(5)}, ${p.longitudine.toStringAsFixed(5)}'),
@@ -399,6 +416,144 @@ class _DialogoStatoState extends State<_DialogoStato> {
         FilledButton(
           onPressed: _invio ? null : _invia,
           child: _invio ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Conferma'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Modifica dei dati della spedizione: numero d'ordine, indirizzi di ritiro e consegna,
+/// data e ora della richiesta. Parte solo quello che è cambiato; se la spedizione è già
+/// ritirata o i valori non vanno bene risponde il backend e la finestra lo mostra.
+class _DialogoDati extends StatefulWidget {
+  final ApiOperatore api;
+  final Spedizione spedizione;
+  const _DialogoDati({required this.api, required this.spedizione});
+  @override
+  State<_DialogoDati> createState() => _DialogoDatiState();
+}
+
+class _DialogoDatiState extends State<_DialogoDati> {
+  late final _codOrdine = TextEditingController(text: widget.spedizione.codOrdine);
+  Indirizzo? _ritiro, _consegna; // null = resta quello di adesso
+  late DateTime _richiesta = widget.spedizione.richiestaIl.toLocal();
+  late String _chiave = widget.api.nuovaChiave();
+  Object? _errore;
+  bool _invio = false;
+
+  /// Ogni modifica dei dati è una richiesta nuova, quindi una chiave nuova.
+  void _cambiato() => _chiave = widget.api.nuovaChiave();
+
+  Future<void> _scegliIndirizzo(bool ritiro) async {
+    final i = await scegliIndirizzo(context, widget.api, ritiro ? 'Nuovo indirizzo di ritiro' : 'Nuovo indirizzo di consegna');
+    if (i == null || !mounted) return;
+    setState(() {
+      if (ritiro) {
+        _ritiro = i;
+      } else {
+        _consegna = i;
+      }
+      _cambiato();
+    });
+  }
+
+  Future<void> _scegliData() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _richiesta,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      helpText: 'Giorno in cui è stata richiesta',
+    );
+    if (d == null || !mounted) return;
+    final o = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_richiesta), helpText: 'Ora in cui è stata richiesta');
+    if (o == null) return;
+    setState(() {
+      _richiesta = DateTime(d.year, d.month, d.day, o.hour, o.minute);
+      _cambiato();
+    });
+  }
+
+  Future<void> _salva() async {
+    final s = widget.spedizione;
+    final codOrdine = _codOrdine.text.trim() == s.codOrdine ? null : _codOrdine.text;
+    final richiesta = _richiesta.isAtSameMomentAs(s.richiestaIl) ? null : _richiesta;
+    if (codOrdine == null && _ritiro == null && _consegna == null && richiesta == null) {
+      Navigator.of(context).pop(false); // niente da cambiare
+      return;
+    }
+    setState(() {
+      _invio = true;
+      _errore = null;
+    });
+    try {
+      await widget.api.modificaDati(s.id,
+          codOrdine: codOrdine, idRitiro: _ritiro?.id, idConsegna: _consegna?.id, richiestaIl: richiesta, chiave: _chiave);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      // il backend ha risposto con un errore: non è cambiato nulla, il prossimo invio è nuovo
+      if (e is ErroreServer && e.status != null) _cambiato();
+      if (mounted) setState(() => _errore = e);
+    } finally {
+      if (mounted) setState(() => _invio = false);
+    }
+  }
+
+  Widget _riga(String etichetta, IconData icona, String valore, String? errore, VoidCallback cambia) {
+    final colori = Theme.of(context).colorScheme;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icona, color: errore == null ? null : colori.error),
+      title: Text(valore),
+      subtitle: Text(errore ?? etichetta, style: errore == null ? null : TextStyle(color: colori.error)),
+      trailing: OutlinedButton(onPressed: _invio ? null : cambia, child: const Text('Cambia')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.spedizione;
+    final err = _errore;
+    // errore senza un campo a schermo (es. 409 dopo il ritiro): si mostra sotto, per intero
+    const aSchermo = ['cod_ordine', 'id_indirizzo_ritiro', 'id_indirizzo_spedizione', 'dataora_richiesta_spedizione'];
+    final senzaCampi = err != null && !aSchermo.any((c) => erroreCampo(err, c) != null);
+    return AlertDialog(
+      title: Text('Modifica dati (${s.stato})'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Si possono cambiare finché la spedizione non è ritirata. Ogni modifica resta nello storico.'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _codOrdine,
+              onChanged: (_) => _cambiato(),
+              decoration: InputDecoration(
+                labelText: "Numero d'ordine",
+                errorText: erroreCampo(err, 'cod_ordine'),
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _riga(_ritiro == null ? 'Indirizzo di ritiro' : 'Indirizzo di ritiro (nuovo)', Icons.outbox_outlined,
+                (_ritiro ?? s.ritiro).testo, erroreCampo(err, 'id_indirizzo_ritiro'), () => _scegliIndirizzo(true)),
+            _riga(_consegna == null ? 'Indirizzo di consegna' : 'Indirizzo di consegna (nuovo)', Icons.move_to_inbox_outlined,
+                (_consegna ?? s.consegna).testo, erroreCampo(err, 'id_indirizzo_spedizione'), () => _scegliIndirizzo(false)),
+            _riga('Richiesta il', Icons.schedule, fmtDataOra(_richiesta), erroreCampo(err, 'dataora_richiesta_spedizione'),
+                _scegliData),
+            if (senzaCampi)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(testoErrore(err), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annulla')),
+        FilledButton(
+          onPressed: _invio ? null : _salva,
+          child: _invio ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Salva'),
         ),
       ],
     );

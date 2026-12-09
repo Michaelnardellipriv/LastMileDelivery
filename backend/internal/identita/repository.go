@@ -25,7 +25,7 @@ func NuovoRepository(db *pgxpool.Pool) *Repository {
 }
 
 // Stato dice se l'utente con quel ruolo esiste, se l'amministratore non l'ha disattivato
-// e in quale sede lavora (0 per clienti e amministratori).
+// e in quale sede lavora (0 per clienti e amministratori) 0 vuol dire sede non esistente mentre gruppo 0 è il gruppo principale delle spedizioni.
 func (r *Repository) Stato(ctx context.Context, ruolo Ruolo, id int64) (esiste, attivo bool, idSede int64, err error) {
 	t, ok := tabellaDelRuolo[ruolo]
 	if !ok {

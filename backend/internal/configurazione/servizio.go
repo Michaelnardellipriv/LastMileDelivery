@@ -3,9 +3,6 @@ package configurazione
 import (
 	"context"
 	"fmt"
-	"strings"
-	"time"
-	"unicode/utf8"
 
 	"lastmiledelivery/backend/internal/errori"
 	"lastmiledelivery/backend/internal/identita"
@@ -18,23 +15,20 @@ const (
 	GiorniMassimi    = 365
 	TentativiMinimi  = 1
 	TentativiMassimi = 10
-	maxDescrizione   = 100
 )
 
 // Impostazioni sono i parametri della gestione delle spedizioni che l'amministratore
 // sceglie per ogni sede.
 type Impostazioni struct {
-	IDSede                   int64
-	GiorniVisibilitaCliente  int
-	MaxTentativiRitiro       int
-	MaxTentativiConsegna     int
-	IntervalloPosizioneSec   int
-	ModificateIl             time.Time
-	IDAmministratoreModifica *int64
+	IDSede                  int64
+	GiorniVisibilitaCliente int
+	MaxTentativiRitiro      int
+	MaxTentativiConsegna    int
+	IntervalloPosizioneSec  int
 }
 
-// Regole sono le impostazioni della sede più i motivi attivi (uguali per tutte le sedi):
-// quello che serve alle spedizioni.
+// Regole sono le impostazioni della sede più i motivi attivi (uguali per tutte le sedi,
+// letti dal servizio utenti): quello che serve alle spedizioni.
 type Regole struct {
 	Impostazioni
 	Motivi []string
@@ -53,20 +47,9 @@ func (m ModificaImpostazioni) vuota() bool {
 		m.MaxTentativiConsegna == nil && m.IntervalloPosizioneSec == nil
 }
 
-type Motivo struct {
-	ID          int64
-	Descrizione string
-	Attivo      bool
-	CreatoIl    time.Time
-}
-
 type archivio interface {
 	Regole(ctx context.Context, idSede int64) (Regole, error)
-	AggiornaImpostazioni(ctx context.Context, idSede int64, m ModificaImpostazioni, idAmministratore int64) (Impostazioni, error)
-	Motivi(ctx context.Context) ([]Motivo, error)
-	MotiviAttivi(ctx context.Context) ([]string, error)
-	CreaMotivo(ctx context.Context, descrizione string) (Motivo, error)
-	ImpostaMotivoAttivo(ctx context.Context, id int64, attivo bool) (Motivo, error)
+	AggiornaImpostazioni(ctx context.Context, idSede int64, m ModificaImpostazioni) (Impostazioni, error)
 }
 
 type Servizio struct {
@@ -117,51 +100,6 @@ func (s *Servizio) ModificaImpostazioni(ctx context.Context, r identita.Richiede
 	if err := e.Err(); err != nil {
 		return Impostazioni{}, err
 	}
-	return s.archivio.AggiornaImpostazioni(ctx, idSede, m, r.ID)
+	return s.archivio.AggiornaImpostazioni(ctx, idSede, m)
 }
 
-// MotiviAttivi è l'elenco per i menu a tendina: lo leggono tutti gli utenti autenticati.
-func (s *Servizio) MotiviAttivi(ctx context.Context) ([]string, error) {
-	return s.archivio.MotiviAttivi(ctx)
-}
-
-// Motivi restituisce tutti i motivi, anche quelli disattivati.
-func (s *Servizio) Motivi(ctx context.Context, r identita.Richiedente) ([]Motivo, error) {
-	if err := soloAmministratore(r, "gestire i motivi"); err != nil {
-		return nil, err
-	}
-	return s.archivio.Motivi(ctx)
-}
-
-func (s *Servizio) CreaMotivo(ctx context.Context, r identita.Richiedente, descrizione *string) (Motivo, error) {
-	if err := soloAmministratore(r, "gestire i motivi"); err != nil {
-		return Motivo{}, err
-	}
-	e := &errori.Validazione{}
-	var testo string
-	if descrizione != nil {
-		testo = strings.Join(strings.Fields(*descrizione), " ")
-	}
-	switch {
-	case testo == "":
-		e.Aggiungi("descrizione", "obbligatoria")
-	case utf8.RuneCountInString(testo) > maxDescrizione:
-		e.Aggiungi("descrizione", fmt.Sprintf("al massimo %d caratteri", maxDescrizione))
-	}
-	if err := e.Err(); err != nil {
-		return Motivo{}, err
-	}
-	return s.archivio.CreaMotivo(ctx, testo)
-}
-
-func (s *Servizio) ImpostaMotivoAttivo(ctx context.Context, r identita.Richiedente, id int64, attivo *bool) (Motivo, error) {
-	if err := soloAmministratore(r, "gestire i motivi"); err != nil {
-		return Motivo{}, err
-	}
-	if attivo == nil {
-		e := &errori.Validazione{}
-		e.Aggiungi("attivo", "obbligatorio")
-		return Motivo{}, e
-	}
-	return s.archivio.ImpostaMotivoAttivo(ctx, id, *attivo)
-}

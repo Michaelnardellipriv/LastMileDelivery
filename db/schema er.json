@@ -938,7 +938,7 @@
         },
         {
           "id": "6d84d39baae71a13b946b22",
-          "name": "modificato_il",
+          "name": "data_ora_cambiamento",
           "type": "string",
           "key": false,
           "nullable": false,
@@ -992,7 +992,7 @@
       "x": 1696.7977581590758,
       "y": 1465.8206857122816,
       "r": 10,
-      "label": "modificato_il",
+      "label": "data_ora_cambiamento",
       "pinned": false
     },
     {

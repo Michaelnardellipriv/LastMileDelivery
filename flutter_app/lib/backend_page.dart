@@ -1,4 +1,4 @@
-// Viste collegate al backend Go vero (non allo store demo in memoria).
+// Accesso di sviluppo (solo debug): viste collegate al backend con gli header X-Id-*.
 // Avvio: flutter run -d chrome --web-port 5173 --dart-define=API_BASE=http://localhost:8080
 import 'package:flutter/material.dart';
 import 'api.dart';

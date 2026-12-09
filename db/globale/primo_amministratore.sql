@@ -1,14 +1,16 @@
--- Primo amministratore di un database globale vuoto (PROD: l'immagine non ha dati di
--- prova). Da lì in poi utenti e sedi si creano dall'app.
+-- Primo amministratore di un database globale vuoto (PROD: inizializzato con
+-- db/inizializza.sh e DATI=nessuno). Da lì in poi utenti e sedi si creano dall'app.
 --
 -- La password non passa dalla riga di comando né dal repository: psql la chiede a
 -- terminale (\prompt) e PostgreSQL ne salva solo l'hash bcrypt (pgcrypto, stesso formato
--- che usa il backend). Va eseguito con l'utente proprietario delle tabelle:
+-- che usa il backend). Va eseguito con l'amministratore del database (proprietario delle
+-- tabelle), da un computer che raggiunge il database esterno, dalla radice del repository:
 --
---   kubectl -n lastmile-prod exec -it deploy/db-globale -- \
---     sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < db/globale/primo_amministratore.sql
+--   docker run --rm -it -v "$PWD/db:/db:ro" \
+--     -e PGHOST=<host-db-globale> -e PGUSER=<amministratore> -e PGDATABASE=lastmile -e PGSSLMODE=require \
+--     postgres:16-alpine psql -f /db/globale/primo_amministratore.sql
 --
--- (con -it psql può fare le domande; su Windows usare Get-Content ... | kubectl ... -i)
+-- (con -it psql può fare le domande)
 
 \set ON_ERROR_STOP on
 \prompt 'Nome: ' nome

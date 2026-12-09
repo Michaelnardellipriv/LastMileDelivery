@@ -115,12 +115,13 @@ func (a *Archivio) Apri(ctx context.Context, idUtente int64, r identita.Richiede
 // Valida (rinnovo del token): la sessione è aperta, non scaduta, dello stesso ruolo.
 // Restituisce la fine della sessione, oltre la quale il nuovo token non deve valere.
 // Una sessione chiusa perché l'utente è stato disattivato dà 403, come il login.
+// Segna l'ora del rinnovo del token (token_rinnovato_il); la sessione non si allunga.
 func (a *Archivio) Valida(ctx context.Context, r identita.Richiedente) (time.Time, error) {
 	var aperta bool
 	var fine time.Time
 	var motivo *string
 	err := a.db.QueryRow(ctx, `
-		UPDATE sessioni SET rinnovata_il = now()
+		UPDATE sessioni SET token_rinnovato_il = now()
 		WHERE id = $1 AND ruolo = $2 AND id_ruolo = $3
 		RETURNING revocata_il IS NULL AND scade_il > now(), scade_il, motivo_revoca`,
 		r.Sessione, string(r.Ruolo), r.ID).Scan(&aperta, &fine, &motivo)

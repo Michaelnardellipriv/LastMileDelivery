@@ -113,8 +113,8 @@ func (s *ServizioIndirizzi) Cerca(ctx context.Context, r identita.Richiedente, r
 // TrovaOCrea: l'operatore inserisce un indirizzo nella città della sua sede; se c'è già
 // (stessa via e civico, senza badare alle maiuscole) restituisce quello (creato = false).
 func (s *ServizioIndirizzi) TrovaOCrea(ctx context.Context, r identita.Richiedente, n indirizzo.Nuovo) (IndirizzoSede, bool, error) {
-	if r.Ruolo != identita.Operatore {
-		return IndirizzoSede{}, false, &errori.NonAutorizzato{Messaggio: "solo un operatore logistico può inserire un indirizzo"}
+	if err := soloOperatore(r, "inserire un indirizzo"); err != nil {
+		return IndirizzoSede{}, false, err
 	}
 	e := &errori.Validazione{}
 	d := indirizzo.Valida(e, "", n)
@@ -310,6 +310,11 @@ func (h *HandlerIndirizzi) cerca(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HandlerIndirizzi) trovaOCrea(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloOperatore(identita.DalContesto(r.Context()), "inserire un indirizzo"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaIndirizzo
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return

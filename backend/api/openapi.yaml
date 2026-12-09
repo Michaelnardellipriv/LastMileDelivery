@@ -49,7 +49,7 @@ info:
     `CORS_ORIGIN` (obbligatoria: origini del frontend web ammesse dal browser, separate da
     virgola, senza percorso né barra finale, es. `http://localhost:5173`; `*` = tutte, solo
     sviluppo; le richieste senza `Origin`, come quelle delle app mobile, non ne dipendono),
-    `LISTEN_ADDR` (predefinito `127.0.0.1:8080`), `JWT_SEGRETO` (almeno 32 caratteri; se
+    `LISTEN_ADDR` (predefinito `0.0.0.0:8080`), `JWT_SEGRETO` (almeno 32 caratteri; se
     manca se ne genera uno casuale a ogni avvio), `DURATA_TOKEN` (predefinito `15m`, almeno un minuto), `DURATA_SESSIONE` (predefinito `12h`, non minore di `DURATA_TOKEN`),
     `IDENTITA_HEADER_SVILUPPO` (`attiva` o `disattiva`), `LINK_RECUPERO_PASSWORD` (pagina del
     frontend a cui punta il link della mail, predefinita `http://localhost:5173/`; il backend
@@ -652,10 +652,12 @@ paths:
       description: |
         L'operatore modifica la spedizione mandando solo i campi da cambiare.
         - `is_reso`: solo se la spedizione è `annullata`, `persa` o `non consegnata`;
-        - tutti gli altri campi: solo finché non è ritirata (stati `creata` e `assegnata`).
+        - tutti gli altri campi (numero d'ordine, clienti, indirizzi, data richiesta): solo
+          finché non è ritirata (stati `creata` e `assegnata`).
 
-        `cod_ordine`, lo stato e il corriere non si cambiano qui. Inviare gli stessi
-        valori non scrive nello storico.
+        Lo stato e il corriere non si cambiano qui. Ogni campo cambiato finisce nello storico
+        (`GET /storico`, operazione `modifica`) con il valore vecchio, quello nuovo e
+        l'operatore; inviare gli stessi valori non scrive nello storico.
       operationId: modificaSpedizione
       security:
         - operatore: []
@@ -668,8 +670,9 @@ paths:
             schema: { $ref: '#/components/schemas/ModificaSpedizione' }
             examples:
               dati:
-                summary: Cambia indirizzo e data richiesta (spedizione creata o assegnata)
+                summary: Cambia numero d'ordine, indirizzo e data richiesta (spedizione creata o assegnata)
                 value:
+                  cod_ordine: ORD-2026-0001-B
                   id_indirizzo_spedizione: 3
                   dataora_richiesta_spedizione: '2026-11-03T14:00:00+01:00'
               reso:
@@ -680,7 +683,8 @@ paths:
         '200': { $ref: '#/components/responses/SpedizioneAggiornata' }
         '400':
           description: |
-            Dati non validi: nessun campo, campo non previsto, data non ISO 8601 o nel futuro, `ritirata_il`
+            Dati non validi: nessun campo, campo non previsto, `cod_ordine` vuoto o con caratteri
+            non ammessi, data non ISO 8601 o nel futuro, `ritirata_il`
             (la decide il sistema), riferimento inesistente, indirizzo di spedizione uguale a
             quello di ritiro.
           content:
@@ -693,7 +697,8 @@ paths:
           description: |
             Campi non modificabili nello stato attuale: dati dopo il ritiro, oppure
             `is_reso` su una spedizione non annullata, persa o non consegnata; oppure nuovo
-            destinatario disattivato dall'amministratore (errore sul campo `id_cliente_destinatario`)
+            destinatario disattivato dall'amministratore (errore sul campo `id_cliente_destinatario`);
+            oppure `cod_ordine` già usato da un'altra spedizione (errore sul campo `cod_ordine`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Errore' }
@@ -1216,8 +1221,8 @@ paths:
         Solo corrieri. La posizione viene salvata solo se il corriere ha almeno una
         spedizione `in consegna` e non più spesso dell'intervallo impostato
         dall'amministratore (con 2 secondi di tolleranza). La risposta dice ogni quanti
-        secondi inviare la prossima. Il simulatore `go run ./cmd/simulatore-corriere`
-        usa questo endpoint.
+        secondi inviare la prossima. Lo chiama l'app del corriere finché l'area del
+        corriere è aperta (flutter_app/lib/corriere/posizione.dart).
       operationId: inviaPosizione
       security:
         - corriere: []
@@ -1263,7 +1268,10 @@ paths:
       summary: Ultima posizione dei corrieri con spedizioni in consegna
       description: |
         Solo operatori logistici. Per ogni corriere che ha ora spedizioni `in consegna`
-        e ha inviato almeno una posizione: l'ultima posizione e le spedizioni in consegna.
+        e ha inviato almeno una posizione nell'uscita in corso: l'ultima posizione e le
+        spedizioni in consegna. L'uscita comincia con il passaggio a `in consegna` più
+        vecchio tra le spedizioni ancora in consegna del corriere: una posizione inviata
+        prima (consegne già finite, spedizione riportata in `ritirata`) non si mostra.
         Chi ha finito le consegne non compare, anche se le sue posizioni restano salvate.
       operationId: elencaPosizioni
       security:
@@ -1963,6 +1971,11 @@ components:
         is_reso:
           type: boolean
           description: Solo su una spedizione annullata, persa o non consegnata
+        cod_ordine:
+          type: string
+          maxLength: 50
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+          description: Numero d'ordine del negozio (spazi iniziali e finali tolti); unico tra le spedizioni
         id_cliente_mittente: { type: integer, format: int64, minimum: 1 }
         id_cliente_destinatario: { type: integer, format: int64, minimum: 1 }
         dataora_richiesta_spedizione:
@@ -2382,7 +2395,10 @@ components:
           type: object
           nullable: true
           additionalProperties: true
-          description: Solo i campi cambiati, col valore precedente; null per la creazione e per i tentativi
+          description: |
+            Solo i campi cambiati, col valore precedente; null per la creazione e per i tentativi.
+            Gli indirizzi sono in chiaro: `id_indirizzo_ritiro` e `id_indirizzo_spedizione`
+            diventano `indirizzo_ritiro` e `indirizzo_spedizione` ("via civico, CAP").
         valore_nuovo:
           type: object
           additionalProperties: true
@@ -2511,15 +2527,13 @@ components:
 
     Impostazioni:
       type: object
-      required: [id_sede, giorni_visibilita_cliente, max_tentativi_ritiro, max_tentativi_consegna, intervallo_posizione_sec, modificate_il, id_amministratore_modifica]
+      required: [id_sede, giorni_visibilita_cliente, max_tentativi_ritiro, max_tentativi_consegna, intervallo_posizione_sec]
       properties:
         id_sede: { type: integer, format: int64 }
         giorni_visibilita_cliente: { type: integer, minimum: 1, maximum: 365, example: 30, description: Per quanti giorni dalla chiusura il cliente destinatario vede una spedizione della sede }
         max_tentativi_ritiro: { type: integer, minimum: 1, maximum: 10, example: 3, description: Ritiri falliti dopo i quali la spedizione va annullata }
         max_tentativi_consegna: { type: integer, minimum: 1, maximum: 10, example: 3, description: Consegne fallite dopo le quali la spedizione diventa non consegnata }
         intervallo_posizione_sec: { type: integer, minimum: 5, maximum: 3600, example: 30, description: Ogni quanti secondi il corriere invia la posizione e la mappa degli operatori si aggiorna }
-        modificate_il: { type: string, format: date-time }
-        id_amministratore_modifica: { type: integer, format: int64, nullable: true, description: Ultimo amministratore che le ha modificate }
 
     ModificaImpostazioni:
       type: object

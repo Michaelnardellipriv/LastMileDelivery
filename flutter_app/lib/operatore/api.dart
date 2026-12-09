@@ -72,6 +72,24 @@ class ApiOperatore extends ApiSessione {
   Future<void> impostaReso(int id, bool reso) =>
       chiama('PATCH', '/api/spedizioni/$id', chiave: nuovaChiave(), corpo: {'is_reso': reso});
 
+  /// Cambia i dati della spedizione (PATCH /api/spedizioni/{id}): si mandano solo i campi
+  /// cambiati. Che la spedizione non sia ancora ritirata lo controlla il backend (409),
+  /// che registra ogni cambio nello storico.
+  Future<void> modificaDati(
+    int id, {
+    String? codOrdine,
+    int? idRitiro,
+    int? idConsegna,
+    DateTime? richiestaIl,
+    required String chiave,
+  }) =>
+      chiama('PATCH', '/api/spedizioni/$id', chiave: chiave, corpo: {
+        if (codOrdine != null) 'cod_ordine': codOrdine,
+        if (idRitiro != null) 'id_indirizzo_ritiro': idRitiro,
+        if (idConsegna != null) 'id_indirizzo_spedizione': idConsegna,
+        if (richiestaIl != null) 'dataora_richiesta_spedizione': richiestaIl.toUtc().toIso8601String(),
+      });
+
   Future<Posizioni> posizioni() async {
     final j = await chiama('GET', '/api/corrieri/posizioni') as Map<String, dynamic>;
     return Posizioni(j['intervallo_secondi'] as int? ?? 30,

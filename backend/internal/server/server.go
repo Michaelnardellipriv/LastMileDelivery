@@ -1,22 +1,19 @@
 // Package server mette insieme i due microservizi:
 //
 //   - utenti (NuovoUtenti, database globale): login, utenti, clienti, sedi (con il loro
-//     indirizzo e la geografia);
+//     indirizzo e la geografia), motivi pubblici;
 //   - spedizioni (NuovoSpedizioni, database delle spedizioni, uno per gruppo di sedi):
 //     spedizioni, indirizzi di ritiro e consegna, note, storico, impostazioni delle sedi,
-//     motivi, posizione dei corrieri.
+//     posizione dei corrieri.
 //
-// In Kubernetes ognuno è un Deployment con la sua immagine e il suo database, e
-// l'Ingress manda ogni percorso /api al servizio giusto (vedi PerSpedizioni). In
-// sviluppo NuovoTutto li fa girare nello stesso processo, con lo stesso smistamento.
+// Ognuno è un programma a sé (cmd/utenti, cmd/spedizioni) con la sua immagine e il suo
+// database. Davanti c'è chi smista i percorsi /api: in Kubernetes l'Ingress
+// (k8s/base/ingress.yaml), nel DEV il gateway del docker compose (config/dev/gateway.conf).
 package server
 
 import (
 	"context"
 	"net/http"
-	"regexp"
-	"strings"
-	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -28,6 +25,7 @@ import (
 	"lastmiledelivery/backend/internal/idempotenza"
 	"lastmiledelivery/backend/internal/identita"
 	"lastmiledelivery/backend/internal/interno"
+	"lastmiledelivery/backend/internal/motivi"
 	"lastmiledelivery/backend/internal/posizioni"
 	"lastmiledelivery/backend/internal/sessioni"
 	"lastmiledelivery/backend/internal/spedizioni"
@@ -35,7 +33,7 @@ import (
 
 type Config struct {
 	Firmatario           *autenticazione.Firmatario
-	Postino              autenticazione.Postino
+	ServizioEmail        autenticazione.ServizioEmail
 	LinkRecuperoPassword string
 	AmmettiHeaderID      bool
 	CORS                 *httpx.CORS
@@ -79,97 +77,59 @@ func NuovoUtenti(db *pgxpool.Pool, cfg Config, spedizioni *interno.Client) http.
 	registraSalute(rotte, db)
 
 	servizioAutenticazione := autenticazione.NuovoServizio(autenticazione.NuovoRepository(db, registro), registro,
-		cfg.Firmatario, cfg.Postino, cfg.LinkRecuperoPassword)
+		cfg.Firmatario, cfg.ServizioEmail, cfg.LinkRecuperoPassword)
 	autenticazione.NuovoHandler(servizioAutenticazione).Registra(rotte, richiediUtente)
 
 	repo := anagrafiche.NuovoRepository(db, spedizioni, registro)
-	anagrafiche.NuovoHandler(anagrafiche.NuovoServizio(repo, cfg.Postino)).Registra(rotte, richiediUtente, idem)
+	anagrafiche.NuovoHandler(anagrafiche.NuovoServizio(repo, cfg.ServizioEmail)).Registra(rotte, richiediUtente, idem)
 	anagrafiche.NuovoHandlerInterno(repo).Registra(rotte, interno.Protetto(cfg.ChiaveInterna))
+
+	// motivi pubblici, uguali per tutte le sedi: l'amministratore li gestisce, il servizio
+	// spedizioni li legge da /interno/motivi
+	repoMotivi := motivi.NuovoRepository(db)
+	motivi.NuovoHandler(motivi.NuovoServizio(repoMotivi)).Registra(rotte, richiediUtente, idem)
+	motivi.NuovoHandlerInterno(repoMotivi).Registra(rotte, interno.Protetto(cfg.ChiaveInterna))
 
 	return conCORS(rotte.Handler(), cfg)
 }
 
-// NuovoSpedizioni è il microservizio con i database delle spedizioni, uno per gruppo di
-// sedi (mappa sede → database, database.Gruppi). Non emette token: verifica quelli del
-// servizio utenti (stesso JWT_SEGRETO) e chiede sedi, persone e indirizzi al servizio
-// utenti (anagrafe).
+//funzione che ritorna l'handler che gestisce le spedizioni 
+//cfg oggetto con le conf delle env per il microservizio
+// anagrafe client http per il db degli utenti
 func NuovoSpedizioni(gruppi *database.Gruppi, cfg Config, anagrafe *interno.Client) http.Handler {
+	//controlla firma e scadenza del token e puoi con controllo revoche vede se il token è stato revocato (dall'amministratore)
 	richiediUtente := identita.Richiedi(identita.NuovoControlloRevoche(gruppi), anagrafe, cfg.Firmatario, cfg.AmmettiHeaderID)
+	
 	idem := idempotente(idempotenza.NuovoRepositoryPerGruppi(gruppi), cfg)
+	
 
+	// crea il router vuoto
 	rotte := httpx.NuoveRotte()
-	// /ready guarda il database principale (database.Gruppi.Ping)
+	// Registra GET /health (risponde sempre "ok") e GET /ready (ping al database principale, 503 se non risponde).
 	registraSalute(rotte, gruppi)
 
-	// tentativi, giorni di visibilità e motivi li sceglie l'amministratore (tabelle impostazioni e motivi)
+	// creo il repository per modificare le impostazioni dell0'amnministratore questo crea anche la entry delle impostazioni nel db globale
 	repositoryConfigurazione := configurazione.NuovoRepository(gruppi, anagrafe)
-	if cfg.Contesto != nil {
-		// i motivi si cambiano nel database principale e si copiano negli altri gruppi
-		go repositoryConfigurazione.SincronizzazionePeriodica(cfg.Contesto)
-	}
+	
+	// collega al handler per le config il service e a questo il suo repo e gli collega il controller vuoto + la funzione per l'idempotenza e la verifica dell utente
 	configurazione.NuovoHandler(configurazione.NuovoServizio(repositoryConfigurazione)).Registra(rotte, richiediUtente, idem)
 
 	repo := spedizioni.NuovoRepository(gruppi, anagrafe)
 	spedizioni.NuovoHandler(spedizioni.NuovoServizio(repo, repositoryConfigurazione)).Registra(rotte, richiediUtente, idem)
+
+	//aggiungo alle spedizioni un nuovo handler inerno per gestire le rotte interne e gli do la chiave privata interna per poterlo usare
 	spedizioni.NuovoHandlerInterno(repo).Registra(rotte, interno.Protetto(cfg.ChiaveInterna))
 
+	//collego l'handler delle posizioni dei corrieri
 	posizioni.NuovoHandler(posizioni.NuovoServizio(posizioni.NuovoRepository(gruppi, anagrafe))).Registra(rotte, richiediUtente)
 
-	// indirizzi di ritiro e consegna: nel database del gruppo della sede
+	// collego handler per gestione indirizzi di ritiro e consegna 
 	spedizioni.NuovoHandlerIndirizzi(spedizioni.NuovoServizioIndirizzi(repo)).Registra(rotte, richiediUtente, idem)
 
+	//per ogni percorso registrato, una risposta di riserva 405 se il metodo è sbagliato (es. DELETE /api/spedizioni/1 → 405 con Allow: GET, PATCH);
+	//una risposta 404 per i percorsi che non esistono;
+	// un handler esterno che mette gli header di sicurezza su ogni risposta (nosniff, DENY, no-referrer, no-store).
+	//il con cors intercetta la chiamata prima dell'handler e verifica se l'origine da cui proviene e giusta seno la scarte
+	//ancor prima di darla al gestore delle rotte
 	return conCORS(rotte.Handler(), cfg)
-}
-
-// NuovoTutto fa girare i due servizi nello stesso processo (sviluppo e test di
-// integrazione): ognuno con i suoi database (dbSpedizioni: uno per gruppo, il gruppo 0
-// obbligatorio), le chiamate /interno passano in memoria invece che in rete e i percorsi
-// /api si smistano come fa l'Ingress.
-func NuovoTutto(dbGlobale *pgxpool.Pool, dbSpedizioni map[int]*pgxpool.Pool, cfg Config) http.Handler {
-	var utenti, sped rinvio
-	verso := func(h *rinvio) http.RoundTripper { return interno.TrasportoLocale(h) }
-	clientSpedizioni := interno.NuovoClient("spedizioni", "http://spedizioni", cfg.ChiaveInterna, verso(&sped))
-	clientUtenti := interno.NuovoClient("utenti", "http://utenti", cfg.ChiaveInterna, verso(&utenti))
-	gruppi, err := database.NuoviGruppi(dbSpedizioni, clientUtenti)
-	if err != nil {
-		panic(err) // chi chiama (avvio.GruppiSpedizioni) garantisce il gruppo 0
-	}
-	utenti.imposta(NuovoUtenti(dbGlobale, cfg, clientSpedizioni))
-	sped.imposta(NuovoSpedizioni(gruppi, cfg, clientUtenti))
-	return Instrada(&utenti, &sped)
-}
-
-// rinvio è un handler che si imposta dopo: i due servizi si chiamano a vicenda, quindi
-// il client di uno si crea prima che esista l'handler dell'altro.
-type rinvio struct {
-	once sync.Once
-	h    http.Handler
-}
-
-func (r *rinvio) imposta(h http.Handler) { r.once.Do(func() { r.h = h }) }
-
-func (r *rinvio) ServeHTTP(w http.ResponseWriter, req *http.Request) { r.h.ServeHTTP(w, req) }
-
-var impostazioniSede = regexp.MustCompile(`^/api/sedi/[^/]+/impostazioni$`)
-
-// PerSpedizioni dice se un percorso è del servizio spedizioni: sono le stesse regole
-// dell'Ingress (k8s/base/ingress.yaml). Tutto il resto va al servizio utenti.
-func PerSpedizioni(percorso string) bool {
-	for _, prefisso := range []string{"/api/spedizioni", "/api/corrieri/posizion", "/api/impostazioni", "/api/motivi", "/api/indirizzi"} {
-		if strings.HasPrefix(percorso, prefisso) {
-			return true
-		}
-	}
-	return impostazioniSede.MatchString(percorso)
-}
-
-// Instrada smista le richieste tra i due servizi come l'Ingress.
-func Instrada(utenti, spedizioni http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if PerSpedizioni(r.URL.Path) {
-			spedizioni.ServeHTTP(w, r)
-			return
-		}
-		utenti.ServeHTTP(w, r)
-	})
 }

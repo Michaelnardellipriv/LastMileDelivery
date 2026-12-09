@@ -24,10 +24,9 @@ var (
 	errDisattivato    = &errori.NonAutorizzato{Messaggio: messaggioDisattivato}
 )
 
-// Controlla (servizio utenti, database globale): la sessione del token esiste, è dello
-// stesso utente e ruolo, non è stata chiusa né è scaduta, e l'utente è attivo. Restituisce
-// il richiedente con la sede che ha adesso.
+// funzione che controlla che la sessione sia valida 
 func (r *Repository) Controlla(ctx context.Context, rich Richiedente) (Richiedente, error) {
+	// inizializza uno spazio nella mappa per il ruolo del utente che si collega
 	t, ok := tabellaDelRuolo[rich.Ruolo]
 	if !ok {
 		return rich, errSessioneChiusa

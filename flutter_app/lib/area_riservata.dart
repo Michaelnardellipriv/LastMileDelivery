@@ -14,7 +14,7 @@
 // vale più da subito.
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
@@ -29,13 +29,16 @@ import 'operatore/app.dart';
 import 'store.dart';
 import 'tracking_page.dart';
 
-/// Indirizzo del backend. Con `--dart-define=API_BASE=...` vale quello. Senza, nel browser
-/// l'API sta sullo stesso indirizzo della pagina: in Kubernetes l'Ingress manda `/api` al
-/// backend e `/` al frontend, quindi la stessa immagine va bene in ogni ambiente. Fuori
-/// dal browser (emulatore, desktop) resta il backend locale.
-String baseApi(String definita, {bool web = kIsWeb, Uri? pagina}) {
+/// Indirizzo del backend. Con `--dart-define=API_BASE=...` vale quello. Senza:
+///  - nella build web di rilascio (l'immagine del Dockerfile, servita da nginx dietro
+///    l'Ingress) l'API sta sullo stesso indirizzo della pagina: l'Ingress manda `/api` al
+///    backend e `/` al frontend, quindi la stessa immagine va bene in ogni ambiente;
+///  - con `flutter run` (debug) la pagina la serve il server di sviluppo di Flutter, che non
+///    ha `/api` (il login risponderebbe 404): si usa il backend locale, come fuori dal
+///    browser (emulatore, desktop).
+String baseApi(String definita, {bool web = kIsWeb, bool rilascio = kReleaseMode, Uri? pagina}) {
   if (definita.isNotEmpty) return definita;
-  if (web) return (pagina ?? Uri.base).origin;
+  if (web && rilascio) return (pagina ?? Uri.base).origin;
   return 'http://localhost:8080';
 }
 

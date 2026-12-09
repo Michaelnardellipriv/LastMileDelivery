@@ -52,8 +52,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   /// Errori per campo restituiti dal backend nel 400 (`dettagli`); si azzerano quando si modifica il campo.
   String? _erroreToken, _erroreNuovaServer;
 
-  bool get _demo => apiBase.isEmpty;
-
   @override
   void dispose() {
     for (final c in [_email, _token, _nuova, _conferma]) {
@@ -73,14 +71,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     setState(() => _inCorso = true);
     try {
       final email = _email.text.trim();
-      String? messaggio;
-      if (_demo) {
-        await Future<void>.delayed(const Duration(milliseconds: 700)); // demo: nessuna mail vera
-      } else {
-        // ── CHIAMATA API: POST /api/auth/recupero-password {"email": "..."} ──
-        // Anonima. Risponde 202 {"messaggio": ...} anche se l'email NON esiste: il testo resta neutro.
-        messaggio = await AuthApi.richiediRecupero(base: apiBase, email: email, client: widget.client);
-      }
+      // ── CHIAMATA API: POST /api/auth/recupero-password {"email": "..."} ──
+      // Anonima. Risponde 202 {"messaggio": ...} anche se l'email NON esiste: il testo resta neutro.
+      final messaggio = await AuthApi.richiediRecupero(base: apiBase, email: email, client: widget.client);
       if (!mounted) return;
       setState(() {
         _emailInviata = email;
@@ -111,20 +104,16 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     FocusScope.of(context).unfocus();
     setState(() => _inCorso = true);
     try {
-      if (_demo) {
-        await Future<void>.delayed(const Duration(milliseconds: 700));
-      } else {
-        // ── CHIAMATA API: POST /api/auth/reimposta-password {"token": "...", "nuova_password": "..."} ──
-        // 204 ok · 400 con dettagli sul campo `token` (non valido, scaduto o già usato) o `nuova_password`.
-        await AuthApi.reimpostaPassword(
-          base: apiBase,
-          token: _token.text.trim(),
-          nuovaPassword: _nuova.text,
-          client: widget.client,
-        );
-      }
+      // ── CHIAMATA API: POST /api/auth/reimposta-password {"token": "...", "nuova_password": "..."} ──
+      // 204 ok · 400 con dettagli sul campo `token` (non valido, scaduto o già usato) o `nuova_password`.
+      await AuthApi.reimpostaPassword(
+        base: apiBase,
+        token: _token.text.trim(),
+        nuovaPassword: _nuova.text,
+        client: widget.client,
+      );
       if (!mounted) return;
-      mostraEsito(context, _demo ? 'Modalità demo: nessuna password è stata modificata.' : 'Password aggiornata: ora puoi accedere.');
+      mostraEsito(context, 'Password aggiornata: ora puoi accedere.');
       _chiudi();
     } on ErroreApi catch (e) {
       if (!mounted) return;
@@ -268,10 +257,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         ),
         const SizedBox(height: 8),
         Text('Controlla anche la cartella spam.', textAlign: TextAlign.center, style: stile),
-        if (_demo) ...[
-          const SizedBox(height: 12),
-          Text('Modalità demo: nessuna email è stata realmente inviata.', textAlign: TextAlign.center, style: tema.textTheme.bodySmall),
-        ],
         const SizedBox(height: 28),
         SizedBox(
           height: 48,

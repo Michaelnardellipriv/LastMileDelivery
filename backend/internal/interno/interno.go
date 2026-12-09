@@ -1,8 +1,9 @@
 // Package interno è il contratto tra i due microservizi:
 //
-//   - utenti (database globale): login, utenti, clienti, sedi (con il loro indirizzo);
+//   - utenti (database globale): login, utenti, clienti, sedi (con il loro indirizzo),
+//     motivi pubblici (uguali per tutte le sedi);
 //   - spedizioni (database delle spedizioni): spedizioni, indirizzi di ritiro e consegna,
-//     note, storico, impostazioni delle sedi, motivi e posizioni dei corrieri.
+//     note, storico, impostazioni delle sedi e posizioni dei corrieri.
 //
 // I due database sono separati, quindi niente JOIN né chiavi esterne tra i due: quando
 // un servizio ha bisogno di un dato dell'altro lo chiede qui, con una chiamata HTTP.
@@ -24,7 +25,15 @@ const IntestazioneChiave = "X-Chiave-Interna"
 const (
 	PercorsoRisolvi      = "/interno/risolvi"
 	PercorsoDestinatario = "/interno/clienti/{id}/destinatario"
+	// PercorsoMotivi: i motivi attivi, con cui il servizio spedizioni controlla il motivo
+	// di ogni tentativo fallito, annullamento o perdita.
+	PercorsoMotivi = "/interno/motivi"
 )
+
+// Motivi è la risposta di PercorsoMotivi.
+type Motivi struct {
+	Attivi []string `json:"attivi"`
+}
 
 // Percorsi del servizio spedizioni.
 const (

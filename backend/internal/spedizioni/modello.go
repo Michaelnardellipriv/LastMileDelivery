@@ -35,8 +35,12 @@ type NuovaSpedizione struct {
 	IDCorriere            *int64
 }
 
+// DatiSpedizione: i campi che l'operatore può cambiare (nil = non cambia). Tutti tranne
+// is_reso solo finché la spedizione non è ritirata; ogni cambio finisce nello storico
+// (trigger su spedizioni, valore vecchio e nuovo di ogni campo).
 type DatiSpedizione struct {
 	IsReso                *bool
+	CodOrdine             *string
 	IDClienteMittente     *int64
 	IDClienteDestinatario *int64
 	IDIndirizzoRitiro     *int64
@@ -45,7 +49,7 @@ type DatiSpedizione struct {
 }
 
 func (d DatiSpedizione) altriCampi() bool {
-	return d.IDClienteMittente != nil || d.IDClienteDestinatario != nil ||
+	return d.CodOrdine != nil || d.IDClienteMittente != nil || d.IDClienteDestinatario != nil ||
 		d.IDIndirizzoRitiro != nil || d.IDIndirizzoSpedizione != nil || d.DataoraRichiesta != nil
 }
 
@@ -55,6 +59,7 @@ func (d DatiSpedizione) vuoti() bool {
 
 func (d DatiSpedizione) ugualiA(s Spedizione) bool {
 	return (d.IsReso == nil || *d.IsReso == s.IsReso) &&
+		(d.CodOrdine == nil || *d.CodOrdine == s.CodOrdine) &&
 		(d.IDClienteMittente == nil || *d.IDClienteMittente == s.IDClienteMittente) &&
 		(d.IDClienteDestinatario == nil || *d.IDClienteDestinatario == s.IDClienteDestinatario) &&
 		(d.IDIndirizzoRitiro == nil || *d.IDIndirizzoRitiro == s.IDIndirizzoRitiro) &&

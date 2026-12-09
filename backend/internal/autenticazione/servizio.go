@@ -44,16 +44,16 @@ type registroSessioni interface {
 }
 
 type Servizio struct {
-	archivio     archivio
-	sessioni     registroSessioni
-	firmatario   *Firmatario
-	postino      Postino
-	linkRecupero string
-	adesso       func() time.Time
+	archivio      archivio
+	sessioni      registroSessioni
+	firmatario    *Firmatario
+	servizioEmail ServizioEmail
+	linkRecupero  string
+	adesso        func() time.Time
 }
 
-func NuovoServizio(a archivio, s registroSessioni, f *Firmatario, p Postino, linkRecupero string) *Servizio {
-	return &Servizio{archivio: a, sessioni: s, firmatario: f, postino: p, linkRecupero: linkRecupero, adesso: time.Now}
+func NuovoServizio(a archivio, s registroSessioni, f *Firmatario, p ServizioEmail, linkRecupero string) *Servizio {
+	return &Servizio{archivio: a, sessioni: s, firmatario: f, servizioEmail: p, linkRecupero: linkRecupero, adesso: time.Now}
 }
 
 type Sessione struct {
@@ -271,7 +271,7 @@ func (s *Servizio) RichiediRecupero(ctx context.Context, email *string) error {
 		"abbiamo ricevuto una richiesta di recupero della password del tuo account LastMileDelivery.\n" +
 		"Per sceglierne una nuova apri questo link entro 30 minuti:\n\n" + link + "\n\n" +
 		"Se non hai chiesto tu il recupero, ignora questa mail: la password attuale resta valida.\n"
-	if err := s.postino.Invia(ctx, acc.Email, oggettoMailRecupero, testo); err != nil {
+	if err := s.servizioEmail.Invia(ctx, acc.Email, oggettoMailRecupero, testo); err != nil {
 		log.Printf("recupero password: invio della mail all'utente %d fallito: %v", acc.IDUtente, err)
 	}
 	return nil

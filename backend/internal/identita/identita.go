@@ -54,9 +54,7 @@ func (r Richiedente) String() string {
 	return string(r.Ruolo) + ":" + strconv.FormatInt(r.ID, 10)
 }
 
-// Ambito sono le sedi che il richiedente può vedere: tutte per amministratori e
-// clienti (i clienti vedono solo le proprie spedizioni, filtrate dal servizio), solo
-// la propria per operatori e corrieri.
+// funzione che restituisce tutti i db che puo vedere il l'utente con quel ruolo
 func (r Richiedente) Ambito() database.Ambito {
 	if r.Ruolo.HaSede() {
 		return database.SoloSede(r.IDSede)
@@ -69,8 +67,8 @@ func (r Richiedente) Ambito() database.Ambito {
 
 type chiaveContesto struct{}
 
-// NelContesto mette nel contesto il richiedente e l'ambito delle sue sedi, che il
-// database usa per la Row-Level Security.
+// NelContesto mette nella risposta http i dati su chi ha fatto la richiesta (ad es token client)
+// e le sedi che puo vedere 
 func NelContesto(ctx context.Context, r Richiedente) context.Context {
 	ctx = audit.ConUtente(ctx, r.String())
 	return database.ConAmbito(context.WithValue(ctx, chiaveContesto{}, r), r.Ambito())

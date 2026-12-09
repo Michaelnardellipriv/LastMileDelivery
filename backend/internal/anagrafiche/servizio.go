@@ -112,12 +112,12 @@ type archivio interface {
 }
 
 type Servizio struct {
-	archivio archivio
-	postino  autenticazione.Postino
+	archivio      archivio
+	servizioEmail autenticazione.ServizioEmail
 }
 
-func NuovoServizio(a archivio, p autenticazione.Postino) *Servizio {
-	return &Servizio{archivio: a, postino: p}
+func NuovoServizio(a archivio, p autenticazione.ServizioEmail) *Servizio {
+	return &Servizio{archivio: a, servizioEmail: p}
 }
 
 func soloOperatore(r identita.Richiedente, azione string) error {
@@ -277,7 +277,7 @@ func (s *Servizio) inviaCredenziali(ctx context.Context, nome, email, password, 
 		"Email: " + email + "\n" +
 		"Password: " + password + "\n\n" +
 		"Ti consigliamo di cambiare la password dopo il primo accesso.\n"
-	if err := s.postino.Invia(ctx, email, oggettoMailAccount, testo); err != nil {
+	if err := s.servizioEmail.Invia(ctx, email, oggettoMailAccount, testo); err != nil {
 		// nel log niente email (dato personale) né password
 		log.Printf("nuovo account: invio della mail con le credenziali fallito: %v", err)
 		return false

@@ -22,23 +22,29 @@ func main() {
 }
 
 func esegui() error {
+	//collego al context i segnali del so e di docker 
 	ctx, stop := avvio.Contesto()
 	defer stop()
 
-	cfg, err := avvio.Config(ctx, false)
+	//carico le variabili d'ambiente 
+	cfg, err := avvio.Config(ctx)
 	if err != nil {
 		return err
 	}
+	//mi ricavo il valore del url del db utenti
 	urlUtenti, err := avvio.Obbligatoria("URL_SERVIZIO_UTENTI")
 	if err != nil {
 		return err
 	}
-	// DATABASE_URL è il gruppo 0; DATABASE_URL_1, _2, ... i database degli altri gruppi
+	// ottengo il pool delle connessioni ai db spedizioni di ogni sede 
 	pool, verificati, err := avvio.GruppiSpedizioni(ctx, "DATABASE_URL")
 	if err != nil {
 		return err
 	}
+
+	//creo il client per il servizio utenti che sevira al servizio spedizioni
 	utenti := interno.NuovoClient("utenti", urlUtenti, cfg.ChiaveInterna, nil)
+	//ottengo l'oggetto con il pool verso i vari db e la loro sede associata 
 	gruppi, err := database.NuoviGruppi(pool, utenti)
 	if err != nil {
 		return err
@@ -47,6 +53,6 @@ func esegui() error {
 	for _, c := range verificati {
 		gruppi.Segna(c)
 	}
-
+	//avvio il server http che riceve le chiamate e gli passo l'handler 
 	return avvio.Servi(ctx, "spedizioni", server.NuovoSpedizioni(gruppi, cfg, utenti))
 }

@@ -5,6 +5,7 @@
 BEGIN;
 
 DROP TABLE IF EXISTS chiavi_idempotenza        CASCADE;
+DROP TABLE IF EXISTS motivi                    CASCADE;
 DROP TABLE IF EXISTS sessioni                  CASCADE;
 DROP TABLE IF EXISTS recuperi_password         CASCADE;
 DROP TABLE IF EXISTS amministratori            CASCADE;
@@ -23,8 +24,7 @@ DROP FUNCTION IF EXISTS fn_ruolo_immutabile() CASCADE;
 DROP FUNCTION IF EXISTS fn_gruppo_immutabile() CASCADE;
 
 
--- Tutte le chiavi primarie ed esterne sono BIGINT, come nel database delle spedizioni
--- che le usa come riferimenti.
+
 
 CREATE TABLE utenti (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -46,7 +46,7 @@ CREATE TABLE utenti (
 );
 
 
--- ===== Geografia =====
+
 
 CREATE TABLE nazioni (
     id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -82,11 +82,11 @@ CREATE TABLE indirizzi (
     CONSTRAINT uq_indirizzi_id_citta UNIQUE (id, id_citta)
 );
 
+-- indice che evita l'inserimeto dello stesso indirizzo 2 volte sulla stessa citta 
 CREATE UNIQUE INDEX uq_indirizzi_via_civico
     ON indirizzi (id_citta, lower(via), lower(civico));
 
 
--- ===== Sedi =====
 
 -- Una sede operativa per città: spedizioni, operatori e corrieri appartengono a una sede
 -- e le consegne restano dentro la sua città. Le impostazioni della sede (tentativi,
@@ -102,9 +102,12 @@ CREATE TABLE sedi (
     attiva        BOOLEAN NOT NULL DEFAULT TRUE,
     -- mappa sede → database delle spedizioni: il gruppo di sedi il cui database tiene le
     -- spedizioni di questa sede (0 = il database principale). Non cambia dopo la
-    -- creazione: le spedizioni della sede sono in quel database (fn_gruppo_immutabile)
+    -- creazione: le spedizioni della sede sono in quel database
     gruppo_spedizioni SMALLINT NOT NULL DEFAULT 0,
     creata_il     TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    -- identificativo del db associato alla sede valori da 0 a 9006 (limite js) per ricavare della riga
+    -- della richiesta http su un determinato id il db 
     CONSTRAINT ck_sedi_gruppo_spedizioni CHECK (gruppo_spedizioni BETWEEN 0 AND 9006),
     CONSTRAINT uq_sedi_citta    UNIQUE (id_citta),
     CONSTRAINT uq_sedi_id_citta UNIQUE (id, id_citta),
@@ -114,12 +117,10 @@ CREATE TABLE sedi (
         FOREIGN KEY (id_indirizzo, id_citta)
         REFERENCES indirizzi (id, id_citta) ON UPDATE CASCADE ON DELETE RESTRICT
 );
-
+-- rende univoco il nome delle sedi 
 CREATE UNIQUE INDEX uq_sedi_nome ON sedi (lower(nome));
 
--- Il gruppo di una sede non si cambia con un UPDATE: le sue spedizioni stanno nel database
--- di quel gruppo e il servizio spedizioni tiene la mappa in memoria. Spostare una sede in
--- un altro gruppo è una migrazione dei dati (docs/microservizi.md).
+-- funzione che evita di associare alla sede un db che non è il suo con gli update 
 CREATE FUNCTION fn_gruppo_immutabile()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -130,13 +131,14 @@ BEGIN
 END;
 $$;
 
+
+
 CREATE TRIGGER trg_sedi_gruppo_immutabile
 BEFORE UPDATE OF gruppo_spedizioni ON sedi
 FOR EACH ROW WHEN (OLD.gruppo_spedizioni IS DISTINCT FROM NEW.gruppo_spedizioni)
 EXECUTE FUNCTION fn_gruppo_immutabile();
 
 
--- ===== Ruoli =====
 
 CREATE TABLE clienti (
     id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -156,7 +158,7 @@ CREATE TABLE corrieri (
     id_sede    BIGINT NOT NULL
                REFERENCES sedi (id) ON UPDATE CASCADE ON DELETE RESTRICT
 );
-
+-- indice per velocizzare le ricerche sulla sede dei corrieri 
 CREATE INDEX ix_corrieri_sede ON corrieri (id_sede);
 
 CREATE TABLE operatori_logistici (
@@ -218,10 +220,10 @@ FOR EACH ROW EXECUTE FUNCTION fn_un_solo_ruolo();
 
 
 
--- ===== Recupero password =====
 
--- Una riga per ogni richiesta di recupero: nel database c'è solo l'hash SHA-256
--- del token inviato per mail, così chi legge la tabella non può usarlo.
+
+-- tabella con cui salvo i token casuali generati dal backend inviati come parametro nell'
+-- url di recupero pwd via email 
 CREATE TABLE recuperi_password (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id_utente   BIGINT NOT NULL
@@ -250,13 +252,15 @@ CREATE TABLE sessioni (
                    REFERENCES utenti (id) ON UPDATE CASCADE ON DELETE CASCADE,
     ruolo          VARCHAR(20)  NOT NULL,
     id_ruolo       BIGINT       NOT NULL,                    -- id nella tabella del ruolo
-    -- sede del login (operatori e corrieri), la stessa del token: la revoca va al database
-    -- delle spedizioni del suo gruppo, l'unico che controlla quel token
+   
     id_sede        BIGINT       NULL,
     creata_il      TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    rinnovata_il   TIMESTAMPTZ  NULL,
+    -- ultimo rinnovo del TOKEN (POST /api/auth/rinnova) fatto con questa sessione; la
+    -- sessione non si rinnova: scade_il resta login + DURATA_SESSIONE. NULL = mai rinnovato
+    token_rinnovato_il TIMESTAMPTZ NULL,
     scade_il       TIMESTAMPTZ  NOT NULL,
     revocata_il    TIMESTAMPTZ  NULL,
+    -- serve al servizio spedizioni per rispondere 401 o 403 visto che è separato dal servizio utenti
     motivo_revoca  VARCHAR(50)  NULL,
     CONSTRAINT ck_sessioni_ruolo  CHECK (ruolo IN ('operatore', 'corriere', 'cliente', 'amministratore')),
     CONSTRAINT ck_sessioni_scade  CHECK (scade_il > creata_il),
@@ -306,14 +310,50 @@ FOR EACH ROW EXECUTE FUNCTION fn_ruolo_immutabile();
 CREATE TABLE chiavi_idempotenza (
     chiave        TEXT        PRIMARY KEY,   -- ruolo:id:METODO percorso:Idempotency-Key
     hash_corpo    BYTEA       NOT NULL,
+    --risposta http
     stato_http    INTEGER     NULL,
     intestazioni  JSONB       NULL,
     corpo         BYTEA       NULL,
+    -- timestamp creazione idempotency key
     creata_il     TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT ck_chiavi_idempotenza_stato CHECK (stato_http IS NULL OR stato_http BETWEEN 200 AND 299)
 );
 
 CREATE INDEX ix_chiavi_idempotenza_creata ON chiavi_idempotenza (creata_il);
+
+
+-- ===== Motivi =====
+
+-- Elenco dei motivi pubblici di tentativi falliti, annullamenti e perdite: è unico
+-- per tutte le sedi (lo gestisce il servizio utenti; il servizio spedizioni legge quelli
+-- attivi da /interno/motivi). Un motivo non si cancella né si rinomina: si disattiva, così le
+-- note che lo usano restano leggibili. Le note salvano il testo del motivo (note.motivo).
+CREATE TABLE motivi (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    descrizione  VARCHAR(100) NOT NULL,
+    attivo       BOOLEAN      NOT NULL DEFAULT TRUE,
+    creato_il    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    CONSTRAINT ck_motivi_descrizione CHECK (btrim(descrizione) <> '')
+);
+
+CREATE UNIQUE INDEX uq_motivi_descrizione ON motivi (lower(descrizione));
+
+INSERT INTO motivi (descrizione) VALUES
+    ('mittente assente'),
+    ('pacco non pronto'),
+    ('indirizzo di ritiro errato'),
+    ('destinatario assente'),
+    ('indirizzo errato'),
+    ('rifiutata dal destinatario'),
+    ('accesso impossibile'),
+    ('richiesta del mittente'),
+    ('richiesta del destinatario'),
+    ('dati della spedizione errati'),
+    ('ritiro non riuscito'),
+    ('smarrita in deposito'),
+    ('smarrita durante il trasporto'),
+    ('furto'),
+    ('altro');
 
 
 COMMIT;

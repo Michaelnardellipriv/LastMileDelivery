@@ -10,7 +10,8 @@ import (
 	"lastmiledelivery/backend/internal/database"
 	"lastmiledelivery/backend/internal/errori"
 )
-
+//gestore errori globale invece che gestire gli stessi errori sempre con gli stessi if ho una funzione che posso richiamare semrpe
+// che mi filtra gli errori e restituisce l'http repsonse sempre in un certo modo
 func RispondiErrore(w http.ResponseWriter, r *http.Request, err error) {
 	var validazione *errori.Validazione
 	var riferimento *errori.RiferimentoNonTrovato
