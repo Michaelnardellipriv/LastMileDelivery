@@ -1,182 +1,152 @@
-# API — LastMileDelivery / Veloce24
+# API — LastMileDelivery
 
-| | |
-|---|---|
+|  |  |
+| :---- | :---- |
+| **Progetto** | LastMileDelivery — gestione delle spedizioni dell'ultimo miglio per Veloce24 |
 | **Team** | GLS |
-| **Versione** | v0.2 |
-| **Base URL (sviluppo)** | `http://localhost:8080` |
-| **Contratto formale** | `openapi.yaml` |
+| **Data** | 03/12/2026 |
+| **Versione** | v0.47 — login, creazione, dettaglio e cambio di stato delle spedizioni (allineata a `backend/api/openapi.yaml` 0.47.0) |
 
-Se questo documento e `openapi.yaml` divergono, vale il contratto: aggiornate entrambi nello stesso commit.
+ 
 
-## Convenzioni
+## Convenzioni generali
 
-- Formato dei body: JSON (`Content-Type: application/json`).
-- Date e orari: stringhe ISO 8601, es. `2026-10-21T10:30:00+02:00`.
-- Gli errori tornano come **testo semplice** (`text/plain`) con lo status code che indica l'esito.
+Tutte le richieste e le risposte sono JSON (`Content-Type: application/json`, altrimenti `415`) e i campi non previsti nel corpo danno `400`. Il base path è `/api`, in sviluppo su `http://localhost:8080`. Dopo il login ogni richiesta porta `Authorization: Bearer <token>`: senza un token valido la risposta è `401`, con un ruolo che non può fare l'operazione `403`. Gli errori hanno sempre la forma `{ "errore": "descrizione leggibile", "dettagli": [ { "campo": "...", "messaggio": "..." } ] }` (`dettagli` solo per gli errori sui campi) insieme allo status code corretto, mai un `200 OK` con l'esito scritto nel corpo. Date e orari in ISO 8601 con fuso orario; le risposte sono in UTC. Se il database non risponde: `503` con `Retry-After`.
 
-### Autenticazione (temporanea)
+Il contratto completo, con tutti gli altri endpoint, è in `backend/api/openapi.yaml`.
 
-Finché non c'è il login vero (lezione 10), gli endpoint protetti identificano l'utente dall'header:
+## Endpoint
 
+### `POST /api/auth/login`
+
+Login con email e password, per tutti i ruoli: restituisce il token da mandare nelle richieste successive.
+
+**Corpo della richiesta**
+
+```json
+{ "email": "operatore@veloce24.test", "password": "LaMiaPassword1" }
 ```
-X-Utente-Email: corriere@veloce24.test
-```
 
-Il ruolo (cliente, corriere, operatore, amministratore) viene ricavato dal database. Questo meccanismo sarà sostituito da token o sessione senza cambiare i contratti qui sotto.
+`email` e `password` sono obbligatorie; l'email non distingue maiuscole e minuscole.
 
-### Status code usati
+ 
 
-| Codice | Significato |
-|---|---|
-| 200 | OK |
-| 201 | Risorsa creata |
-| 400 | Dati o parametri non validi |
-| 401 | Non autenticato o utente sconosciuto |
-| 409 | Conflitto (es. codice ordine già usato) |
-| 500 | Errore interno del server |
+**Risposte**
 
----
+| Status | Quando | Corpo (esempio) |
+| :---- | :---- | :---- |
+| `200 OK` | credenziali giuste | `{ "token": "eyJhbGciOiJIUzI1NiIs...", "tipo": "Bearer", "scade_il": "2026-12-03T09:15:00Z", "durata_secondi": 900, "utente": { "id_utente": 10, "ruolo": "operatore", "id": 1, "id_sede": 1, "nome": "Oscar", "cognome": "Rossi", "email": "operatore@veloce24.test" } }` |
+| `400 Bad Request` | `email` o `password` mancanti | `{ "errore": "dati non validi", "dettagli": [ { "campo": "password", "messaggio": "obbligatoria" } ] }` |
+| `401 Unauthorized` | email sconosciuta o password sbagliata (stessa risposta, per non rivelare quali email esistono) | `{ "errore": "email o password non corrette" }` |
+| `403 Forbidden` | password giusta, ma utente disattivato dall'amministratore oppure cliente che non è destinatario di nessuna spedizione | `{ "errore": "account disattivato: contattare l'amministratore" }` |
 
-## GET /api/spedizioni
+ 
 
-Elenca le spedizioni visibili all'utente che chiama. Il contenuto dipende dal ruolo.
+### `POST /api/spedizioni`
 
-**Autenticazione:** richiesta (`X-Utente-Email`).
+L'operatore logistico crea una spedizione nella sua sede: nasce `creata`, oppure già `assegnata` se indica un corriere.
 
-### Cosa vede ciascun ruolo
-
-| Ruolo | Spedizioni restituite | Note | `id_corriere` |
-|---|---|---|---|
-| Corriere | solo quelle assegnate a lui, negli stati `ritirata` e `in consegna` | tutte | omesso |
-| Operatore | tutte, in tutti gli stati | tutte | presente |
-| Amministratore | tutte, in tutti gli stati | tutte | presente |
-| Cliente destinatario | solo quelle di cui è destinatario | solo non interne | omesso |
-
-Risultati ordinati dalla più recente. Il filtro `stato` si applica **dentro** ciò che il ruolo può già vedere: un corriere che chiede `stato=consegnata` riceve una lista vuota.
-
-### Parametri di query (tutti opzionali)
-
-| Nome | Tipo | Default | Descrizione |
-|---|---|---|---|
-| `stato` | stringa | — | uno tra `creata`, `assegnata`, `ritirata`, `in consegna`, `consegnata`, `non consegnata`, `persa`, `annullata` |
-| `page` | intero ≥ 1 | 1 | numero di pagina |
-| `pageSize` | intero 1–100 | 20 | elementi per pagina |
-
-### Risposta 200
+**Corpo della richiesta**
 
 ```json
 {
-  "dati": [
-    {
-      "id": 2,
-      "cod_ordine": "ORD-2",
-      "stato": "ritirata",
-      "is_reso": false,
-      "creata_il": "2026-10-27T21:00:00Z",
-      "dataora_richiesta_spedizione": "2026-10-27T21:00:00Z",
-      "indirizzo_ritiro": { "via": "Via Roma", "civico": "1" },
-      "indirizzo_spedizione": { "via": "Via Verdi", "civico": "10" },
-      "id_corriere": 1,
-      "note": [
-        {
-          "id": 1,
-          "nota": "nota INTERNA",
-          "is_interna": true,
-          "motivo": null,
-          "creata_il": "2026-10-27T21:01:00Z"
-        }
-      ]
-    }
-  ]
-}
-```
-
-Se non ci sono spedizioni visibili, `dati` è una lista vuota (`[]`).
-
-### Errori
-
-| Codice | Quando |
-|---|---|
-| 400 | `stato` non valido, `page` < 1, `pageSize` fuori da 1–100 |
-| 401 | header `X-Utente-Email` assente o utente sconosciuto |
-| 500 | errore interno |
-
-### Esempi
-
-```
-curl -H "X-Utente-Email: operatore@veloce24.test" http://localhost:8080/api/spedizioni
-curl -H "X-Utente-Email: corriere@veloce24.test" http://localhost:8080/api/spedizioni
-curl -H "X-Utente-Email: destinatario@veloce24.test" http://localhost:8080/api/spedizioni
-curl -H "X-Utente-Email: operatore@veloce24.test" "http://localhost:8080/api/spedizioni?stato=ritirata&page=1&pageSize=10"
-```
-
----
-
-## POST /api/spedizioni
-
-Crea una spedizione. Nasce nello stato `creata`. Per ora l'operatore che la crea è un operatore di test fisso (l'autenticazione arriverà più avanti).
-
-### Body (JSON)
-
-Campi sconosciuti vengono rifiutati.
-
-| Campo | Tipo | Obbligatorio | Vincoli |
-|---|---|---|---|
-| `cod_ordine` | stringa | sì | 1–50 caratteri, non solo spazi, univoco |
-| `is_reso` | booleano | no | default `false` |
-| `id_cliente_mittente` | intero | sì | ≥ 1, cliente esistente |
-| `id_cliente_destinatario` | intero | sì | ≥ 1, cliente esistente |
-| `dataora_richiesta_spedizione` | data-ora ISO 8601 | sì | — |
-| `id_indirizzo_ritiro` | intero | sì | ≥ 1, indirizzo esistente |
-| `id_indirizzo_spedizione` | intero | sì | ≥ 1, indirizzo esistente |
-
-Esempio:
-
-```json
-{
-  "cod_ordine": "ORD-API-003",
-  "is_reso": false,
+  "cod_ordine": "ORD-2026-0001",
   "id_cliente_mittente": 1,
   "id_cliente_destinatario": 2,
-  "dataora_richiesta_spedizione": "2026-10-21T10:30:00+02:00",
   "id_indirizzo_ritiro": 1,
-  "id_indirizzo_spedizione": 2
+  "id_indirizzo_spedizione": 2,
+  "dataora_richiesta_spedizione": "2026-12-03T09:00:00+01:00"
 }
 ```
 
-### Risposta 201
+Tutti i campi sono obbligatori. `cod_ordine` ha da 1 a 50 caratteri (lettere, cifre e `. _ / -`) ed è unico; ritiro e consegna devono essere indirizzi diversi, e della città della sede; la data della richiesta non è nel futuro. Facoltativo `id_corriere`, se messo deve essere un corriere della stessa sede: la spedizione nasce già assegnata a lui.
+
+ 
+
+**Risposte**
+
+| Status | Quando | Corpo (esempio) |
+| :---- | :---- | :---- |
+| `201 Created` | dati validi | `{ "id": 42, "id_sede": 1, "cod_ordine": "ORD-2026-0001", "stato": "creata", "is_reso": false, "creata_il": "2026-12-03T08:05:00Z", "dataora_richiesta_spedizione": "2026-12-03T08:00:00Z", "ritirata_il": null, "id_cliente_mittente": 1, "id_cliente_destinatario": 2, "id_indirizzo_ritiro": 1, "id_indirizzo_spedizione": 2, "id_corriere": null, "annullata_il": null, "tentativi_ritiro_falliti": 0, "tentativi_consegna_falliti": 0 }` |
+| `400 Bad Request` | campo mancante, non previsto o non valido; cliente o indirizzo inesistente; indirizzi uguali o fuori dalla città della sede | `{ "errore": "dati non validi", "dettagli": [ { "campo": "id_cliente_destinatario", "messaggio": "obbligatorio" } ] }` |
+| `401 Unauthorized` | token mancante o non valido | `{ "errore": "utente non identificato: fare il login e usare Authorization: Bearer <token>" }` |
+| `403 Forbidden` | chi chiama non è un operatore logistico | `{ "errore": "solo un operatore logistico può creare una spedizione" }` |
+| `409 Conflict` | `cod_ordine` già usato; corriere di un'altra sede o disattivato; destinatario o sede disattivati | `{ "errore": "esiste già una spedizione con questo codice ordine", "dettagli": [ { "campo": "cod_ordine", "messaggio": "già usato" } ] }` |
+
+ 
+
+### `GET /api/spedizioni/{id}`
+
+Dettaglio di una spedizione, per chi può vederla: l'operatore della sua sede e l'amministratore vedono tutto; il corriere solo le spedizioni aperte assegnate a lui; il cliente solo quelle di cui è destinatario, senza il corriere e, delle note, solo il motivo di quelle pubbliche.
+
+**Parametri**
+
+| Nome | In | Tipo | Obbligatorio | Descrizione |
+| :---- | :---- | :---- | :---- | :---- |
+| `id` | path | intero | sì | identificativo della spedizione |
+
+ 
+
+**Risposte**
+
+| Status | Quando | Corpo (esempio) |
+| :---- | :---- | :---- |
+| `200 OK` | la spedizione esiste e chi chiama può vederla | `{ "id": 42, "cod_ordine": "ORD-2026-0001", "stato": "ritirata", "is_reso": false, "indirizzo_ritiro": { "via": "Via Roma", "civico": "10" }, "indirizzo_spedizione": { "via": "Corso Italia", "civico": "5B" }, "id_corriere": 1, "conclusa_il": null, "annullata_il": null, "tentativi_ritiro_falliti": 1, "tentativi_consegna_falliti": 0, "note": [ { "id": 7, "nota": "Magazzino del mittente chiuso", "is_interna": false, "motivo": "mittente assente", "autore": { "ruolo": "corriere", "id": 1 } } ] }` |
+| `400 Bad Request` | `id` non è un numero intero positivo | `{ "errore": "id non valido: deve essere un numero intero positivo" }` |
+| `401 Unauthorized` | token mancante o non valido | `{ "errore": "utente non identificato: fare il login e usare Authorization: Bearer <token>" }` |
+| `404 Not Found` | nessuna spedizione con questo id, oppure chi chiama non può vederla (come se non esistesse) | `{ "errore": "spedizione non trovata" }` |
+
+ 
+
+### `PATCH /api/spedizioni/{id}/stato`
+
+Cambia lo stato di una spedizione: il corriere assegnato la porta in `ritirata`, `in consegna` e `consegnata`; l'operatore la annulla, la segna persa o la riporta in `ritirata` dopo una consegna fallita.
+
+**Parametri**
+
+| Nome | In | Tipo | Obbligatorio | Descrizione |
+| :---- | :---- | :---- | :---- | :---- |
+| `id` | path | intero | sì | identificativo della spedizione |
+
+ 
+
+**Corpo della richiesta**
 
 ```json
-{ "id": 5 }
+{ "stato": "ritirata" }
 ```
 
-### Errori
-
-| Codice | Quando |
-|---|---|
-| 400 | JSON non valido, campo mancante o non valido, cliente o indirizzo inesistente |
-| 409 | `cod_ordine` già utilizzato |
-| 500 | errore interno |
-
-Esempio:
-
-```
-curl -X POST http://localhost:8080/api/spedizioni \
-  -H "Content-Type: application/json" \
-  -d '{"cod_ordine":"ORD-API-003","id_cliente_mittente":1,"id_cliente_destinatario":2,"dataora_richiesta_spedizione":"2026-10-21T10:30:00+02:00","id_indirizzo_ritiro":1,"id_indirizzo_spedizione":2}'
+```json
+{ "stato": "annullata", "motivo": "richiesta del mittente", "nota": "Il negozio ha chiamato alle 10" }
 ```
 
----
+`annullata` e `persa` richiedono `motivo` (uno dei motivi attivi, pubblico) e `nota` (interna); gli altri stati non li accettano. `assegnata` e `non consegnata` si ottengono con altri endpoint, `creata` mai.
 
-## Stati della spedizione
+ 
 
-`creata` · `assegnata` · `ritirata` · `in consegna` · `consegnata` · `non consegnata` · `persa` · `annullata`
+**Risposte**
 
-Una spedizione si può annullare solo se è in stato `creata` o `assegnata` (regola applicata dal database).
+| Status | Quando | Corpo (esempio) |
+| :---- | :---- | :---- |
+| `200 OK` | passaggio ammesso, oppure la spedizione è già in quello stato (niente cambia) | la spedizione aggiornata, come nel `201` di `POST /api/spedizioni`: `{ "id": 42, "stato": "ritirata", "ritirata_il": "2026-12-03T10:00:00Z", "id_corriere": 1, ... }` |
+| `400 Bad Request` | stato mancante o che non si imposta qui; `motivo` o `nota` mancanti per `annullata` e `persa`, o presenti con altri stati; motivo fuori elenco | `{ "errore": "dati non validi", "dettagli": [ { "campo": "motivo", "messaggio": "valore non previsto: usare uno dei motivi di GET /api/motivi" } ] }` |
+| `401 Unauthorized` | token mancante o non valido | `{ "errore": "utente non identificato: fare il login e usare Authorization: Bearer <token>" }` |
+| `403 Forbidden` | il ruolo non può fare quel passaggio, o la spedizione non è assegnata al corriere che chiama | `{ "errore": "la spedizione non è assegnata a te" }` |
+| `404 Not Found` | spedizione inesistente o non visibile a chi chiama | `{ "errore": "spedizione non trovata" }` |
+| `409 Conflict` | passaggio non ammesso dallo stato attuale | `{ "errore": "da \"assegnata\" non si può passare a \"consegnata\"" }` |
 
-## Non ancora implementato
+ 
 
-- Autenticazione vera (oggi header `X-Utente-Email`).
-- Cambio di stato (`PATCH`), assegnazione ai corrieri, note, annullamento.
-- Regola RNF6: il cliente non vede le spedizioni consegnate da più di 30 giorni.
+## Test collegati
+
+Per ogni endpoint: due test unitari sul caso riuscito, uno su un caso negativo e un test di integrazione. Gli unitari girano con `go test ./...` in `backend/`; quelli di integrazione con `go test -tags=integration ./tests` sul sistema avviato (variabili `TEST_*` nel README). Test e2e (interfaccia → servizi → database) non ce ne sono.
+
+> `POST /api/auth/login` → `backend/internal/autenticazione/servizio_test.go::TestLoginOperatore`, `::TestLoginClienteDestinatario`, `::TestLoginPasswordSbagliata` (negativo); integrazione `backend/tests/autenticazione_endpoint_test.go::TestLogin`  
+>   
+> `POST /api/spedizioni` → `backend/internal/spedizioni/servizio_test.go::TestCreaNellaSedeDellOperatore`, `::TestCreaGiaAssegnata`, `::TestCreaDatiNonValidi` (negativo); integrazione `backend/tests/spedizioni_endpoint_test.go::TestCreaSpedizione`  
+>   
+> `GET /api/spedizioni/{id}` → `backend/internal/spedizioni/servizio_test.go::TestDettaglioOperatoreVedeTutto`, `::TestDettaglioClienteVedeSoloIlMotivo`, `::TestDettaglioNonTrovata` (negativo); integrazione `backend/tests/dettaglio_endpoint_test.go::TestDettaglioSpedizione`  
+>   
+> `PATCH /api/spedizioni/{id}/stato` → `backend/internal/spedizioni/servizio_test.go::TestCambioStatoCorriereRitira`, `::TestCambioStatoOperatoreAnnulla`, `::TestCambioStatoNonAmmesso` (negativo); integrazione `backend/tests/spedizioni_endpoint_test.go::TestCambioStato`
+
+Restano anche i test trasversali, che valgono per tutti gli endpoint: CORS, Idempotency-Key, token e sessioni, health, gruppi di database (`backend/internal/...`, `backend/tests/gruppi_endpoint_test.go`), Row-Level Security, idempotenza nel database e privilegi del backend (`backend/tests/trasversali_test.go`, `backend/tests/sicurezza_endpoint_test.go`), e i test dell'app Flutter (`flutter_app/test/`).  

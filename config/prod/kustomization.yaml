@@ -1,0 +1,46 @@
+# Ambiente PROD: gli stessi manifest e le stesse immagini di TEST (k8s/base); cambiano
+# solo i valori, i Secret e i dati. Procedura completa: docs/deployment.md, "PROD".
+#   kubectl apply -k config/prod
+# In questa cartella:
+#   configmap-prod.yaml        valori non sensibili di PROD (ConfigMap backend-config)
+#   secret-example-prod.yaml   SOLO ESEMPIO dei Secret di PROD, con valori finti: non è
+#                              nell'elenco resources, kubectl apply -k non lo applica
+#   ingress-patch.yaml         il nome vero al posto di quello di TEST
+#   namespace.yaml             il namespace lastmile-prod
+#
+# Prima di usarlo vanno decisi e scritti qui (cercare "veloce24.example"):
+#   - il dominio vero (ingress-patch.yaml; CORS_ORIGIN e LINK_RECUPERO_PASSWORD in
+#     configmap-prod.yaml);
+#   - il registry da cui il cluster scarica le immagini (images, qui sotto);
+#   - il server di posta (SMTP_HOST e SMTP_MITTENTE in configmap-prod.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# un namespace suo: oggetti, Secret e volumi di PROD separati da tutto il resto
+namespace: lastmile-prod
+
+# I database non sono qui: sono PostgreSQL esterni al cluster (servizio gestito), con i
+# loro backup automatici, preparati con db/inizializza.sh e DATI=nessuno (solo lo schema,
+# senza i dati di prova e i loro utenti dalla password nota). Vedi docs/deployment.md, "PROD".
+resources:
+  - namespace.yaml
+  - ../../k8s/base
+  - configmap-prod.yaml
+
+# Le stesse immagini provate in TEST, con lo stesso tag (la versione, mai latest),
+# copiate nel registry di produzione. Come si preparano: docs/deployment.md, "PROD".
+images:
+  - name: lastmile/utenti
+    newName: registry.veloce24.example/lastmile/utenti
+    newTag: 2.5.0
+  - name: lastmile/spedizioni
+    newName: registry.veloce24.example/lastmile/spedizioni
+    newTag: 2.5.0
+  - name: lastmile/frontend
+    newName: registry.veloce24.example/lastmile/frontend
+    newTag: 1.6.0
+
+patches:
+  # nome vero del cliente (il certificato Let's Encrypt lo chiede cert-manager, come in TEST)
+  - path: ingress-patch.yaml
+    target: { kind: Ingress, name: lastmile-ingress }

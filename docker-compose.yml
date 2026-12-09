@@ -1,0 +1,122 @@
+# Ambiente DEV completo sul portatile, come in Kubernetes ma con docker compose:
+#   docker compose --env-file config/dev/dev.env up --build
+# (la prima volta: copiate config/dev/dev.env.example in config/dev/dev.env e compilatelo)
+#
+#   gateway     http://localhost:8080: fa da Ingress, smista /api tra i due servizi
+#               e / al frontend, con le regole di k8s/base/ingress.yaml
+#               (config/dev/gateway.conf)
+#   utenti      microservizio utenti (cmd/utenti), database globale
+#   spedizioni  microservizio spedizioni (cmd/spedizioni), database delle spedizioni
+#   frontend    l'app Flutter web compilata (flutter_app/Dockerfile), come nel cluster
+#   db-*        i database (porte 5432, 5433 e, con il profilo gruppo1, 5434)
+#
+# I due servizi si chiamano sulla rete dei container (/interno, con CHIAVE_INTERNA),
+# come nel cluster. Partono solo quando i loro database sono pronti (healthcheck in
+# db/Dockerfile): senza, la prima connessione fallisce con "connection refused" (lezione 6).
+#
+# Immagini dei servizi e del frontend: si costruiscono SOLO qui (docker compose build) e
+# hanno il tag della versione, lo stesso in DEV, TEST e PROD. TEST e PROD usano queste
+# stesse immagini, ricopiate nel loro registry senza ricostruirle: cambiano solo la
+# configurazione e i Secret (docs/deploy-kubernetes.md, "Immagini"). A una versione
+# nuova il tag cambia qui e negli images di config/test e config/prod.
+services:
+  db-globale:
+    build: { context: ./db, args: { PARTE: globale } }
+    image: lastmile/db-globale:dev
+    env_file: config/dev/dev.env
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - dati-globale:/var/lib/postgresql/data
+
+  db-spedizioni:
+    build: { context: ./db, args: { PARTE: spedizioni } }
+    image: lastmile/db-spedizioni:dev
+    env_file: config/dev/dev.env
+    ports:
+      - "${DB_SPEDIZIONI_PORT:-5433}:5432"
+    volumes:
+      - dati-spedizioni:/var/lib/postgresql/data
+
+  # FACOLTATIVO: database delle spedizioni del gruppo di sedi 1 (mappa sede → database,
+  # docs/microservizi.md). Parte solo con il profilo "gruppo1", e il servizio spedizioni
+  # lo usa se in config/dev/dev.env c'è DATABASE_URL_1 (vedi config/dev/dev.env.example):
+  #   docker compose --env-file config/dev/dev.env --profile gruppo1 up --build
+  # Senza dati di prova (DATI=nessuno: i dati di prova sono delle sedi del gruppo 0) e con
+  # GRUPPO_SPEDIZIONI=1: gli id partono da 10^12 + 1. Le sedi del gruppo 1 le crea
+  # l'amministratore con POST /api/sedi e "gruppo_spedizioni": 1.
+  db-spedizioni-1:
+    profiles: [gruppo1]
+    build: { context: ./db, args: { PARTE: spedizioni, DATI: nessuno } }
+    image: lastmile/db-spedizioni:dev-vuoto
+    env_file: config/dev/dev.env
+    environment:
+      GRUPPO_SPEDIZIONI: "1"
+    ports:
+      - "${DB_SPEDIZIONI_1_PORT:-5434}:5432"
+    volumes:
+      - dati-spedizioni-1:/var/lib/postgresql/data
+
+  # microservizio utenti: login, utenti, clienti, sedi (database globale)
+  utenti:
+    build: { context: ./backend, args: { SERVIZIO: utenti } }
+    image: lastmile/utenti:2.5.1
+    # se all'avvio il database non risponde in tempo (PC carico) il servizio esce: lo si
+    # riavvia invece di lasciarlo fermo
+    restart: on-failure
+    env_file: config/dev/dev.env
+    environment:
+      # dentro la rete dei container i database si chiamano come i servizi, non "localhost";
+      # il backend usa l'utente normale (non POSTGRES_USER, che è superutente): così la
+      # Row-Level Security sulle sedi vale anche per lui
+      DATABASE_URL: postgres://${APP_DB_USER}:${APP_DB_PASSWORD}@db-globale:5432/${POSTGRES_DB}?sslmode=disable
+      URL_SERVIZIO_SPEDIZIONI: http://spedizioni:8080
+      LISTEN_ADDR: 0.0.0.0:8080
+    depends_on:
+      db-globale:
+        condition: service_healthy
+
+  # microservizio spedizioni: spedizioni, note, storico, indirizzi, impostazioni, posizioni
+  # (un database per gruppo di sedi: DATABASE_URL è il gruppo 0, DATABASE_URL_1 il gruppo 1)
+  spedizioni:
+    build: { context: ./backend, args: { SERVIZIO: spedizioni } }
+    image: lastmile/spedizioni:2.5.3
+    restart: on-failure
+    env_file: config/dev/dev.env
+    environment:
+      DATABASE_URL: postgres://${APP_DB_USER}:${APP_DB_PASSWORD}@db-spedizioni:5432/${POSTGRES_DB}?sslmode=disable
+      # gruppo 1, solo con il profilo "gruppo1": vuota = solo il gruppo 0
+      DATABASE_URL_1: ${DATABASE_URL_1:-}
+      URL_SERVIZIO_UTENTI: http://utenti:8080
+      LISTEN_ADDR: 0.0.0.0:8080
+    depends_on:
+      db-spedizioni:
+        condition: service_healthy
+      # solo con il profilo "gruppo1"; senza, si ignora
+      db-spedizioni-1:
+        condition: service_healthy
+        required: false
+
+  # frontend: la stessa immagine di TEST e PROD (nginx non root, porta 8080). Senza
+  # API_BASE l'app chiama l'API sullo stesso indirizzo della pagina: il gateway.
+  frontend:
+    build: { context: ./flutter_app }
+    image: lastmile/frontend:1.6.0
+    restart: on-failure
+
+  # unico indirizzo per l'app Flutter e per i test di integrazione, come l'Ingress
+  gateway:
+    image: nginx:1.27.3-alpine
+    volumes:
+      - ./config/dev/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      - utenti
+      - spedizioni
+      - frontend
+
+volumes:
+  dati-globale:
+  dati-spedizioni:
+  dati-spedizioni-1:

@@ -1,4 +1,59 @@
 env
-.env
 .exe
 *.exe
+
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# ── Credenziali: mai nel repository (vedi docs/configuration.md) ──
+# Nel repository vanno solo gli ESEMPI, con valori vuoti o finti. I valori veri restano
+# sul portatile (DEV, config/dev/dev.env) o nei Secret del cluster (TEST e PROD).
+
+# file di variabili d'ambiente con i valori veri, in qualunque cartella
+.env
+.env.*
+*.env
+*.env.*
+
+# manifest dei Secret Kubernetes, cartelle di segreti e accesso ai cluster
+*secret*.yaml
+*secret*.yml
+*secret*.json
+secrets/
+.secrets/
+kubeconfig*
+.kube/
+
+# chiavi, certificati e firme (es. un certificato TLS, la firma dell'app Android)
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+id_rsa*
+id_ed25519*
+credentials*.json
+
+# config/: una cartella per ambiente (dev, test, prod); ogni altro file qui dentro resta
+# fuori (es. un vecchio test.env o prod.env). Di config/dev si versionano dev.env.example e
+# gateway.conf: dev.env (password dei database locali) resta fuori per la regola *.env qui
+# sopra e si copia da dev.env.example. Di config/test e config/prod si versionano la
+# kustomization, la ConfigMap (valori non sensibili) e il Secret di esempio; i Secret veri
+# stanno solo nel cluster (le regole *secret* qui sopra valgono anche lì).
+/config/*
+
+# ── Eccezioni: gli esempi si versionano ──
+# Devono restare in fondo al file: se più regole valgono per un file, vince l'ultima.
+#   .env.example, config/dev/dev.env.example e ogni altro file *.example
+!*.example
+#   le cartelle dei tre ambienti
+!/config/dev/
+!/config/test/
+!/config/prod/
+#   i Secret di esempio di TEST e PROD, con valori finti
+!/config/*/secret-example*.yaml

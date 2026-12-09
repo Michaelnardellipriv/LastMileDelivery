@@ -1,0 +1,51 @@
+# Microservizio spedizioni: spedizioni, note, storico, impostazioni delle sedi, motivi,
+# posizione dei corrieri. Usa SOLO il database delle spedizioni; nomi, sedi e indirizzi
+# li chiede al servizio utenti (/interno). È la parte che riceve più richieste (corrieri,
+# posizioni GPS): si scala da sola, senza toccare il servizio utenti.
+#
+# Database delle spedizioni: uno per gruppo di sedi (mappa sede → database,
+# docs/microservizi.md), tutti FUORI dal cluster. Il gruppo 0 è DATABASE_URL di
+# spedizioni-secret; un gruppo in più è un altro database esterno, preparato con
+# db/inizializza.sh, e la chiave DATABASE_URL_1 (docs/deploy-kubernetes.md, "Aggiungere un
+# gruppo di sedi"). L'initContainer aspetta solo il gruppo 0: un altro gruppo che all'avvio
+# non risponde non ferma il servizio (le sue sedi hanno 503 finché non torna); un database
+# che dichiara il gruppo sbagliato sì.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spedizioni
+  labels: { app: spedizioni }
+spec:
+  # 3 repliche in TEST e in PROD: riceve quasi tutto il traffico (corrieri, GPS)
+  replicas: 3
+  selector: { matchLabels: { app: spedizioni } }
+  template:
+    metadata: { labels: { app: spedizioni } }
+    spec:
+      initContainers:
+        - name: aspetta-db
+          image: postgres:16-alpine   # solo per pg_isready
+          envFrom:
+            - secretRef: { name: spedizioni-secret }
+          command: ["sh", "-c", "until pg_isready -q -d \"$DATABASE_URL\"; do echo 'database spedizioni non ancora raggiungibile'; sleep 2; done"]
+      containers:
+        - name: spedizioni
+          # registry e tag (la versione, uguale in ogni ambiente) li mette l'ambiente:
+          # images in config/test/kustomization.yaml e config/prod/kustomization.yaml
+          image: lastmile/spedizioni
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - configMapRef: { name: backend-config }       # URL_SERVIZIO_UTENTI, LISTEN_ADDR...
+            - secretRef: { name: backend-comune-secret }   # JWT_SEGRETO, CHIAVE_INTERNA (uguali per i due servizi)
+            - secretRef: { name: spedizioni-secret }       # DATABASE_URL (gruppo 0), DATABASE_URL_<n> (altri gruppi)
+          readinessProbe:
+            httpGet: { path: /ready, port: 8080 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }

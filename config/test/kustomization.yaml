@@ -1,0 +1,34 @@
+# Ambiente TEST: gli stessi manifest di PROD (k8s/base), costruito come PROD: namespace suo
+# (lastmile-test), stesse immagini con lo stesso tag, stesse repliche, certificato Let's
+# Encrypt chiesto da cert-manager. Cambiano solo i valori (configmap-test.yaml, host
+# lastmile.test), i Secret e i dati (database con i dati di prova).
+#   kubectl apply -k config/test
+# In questa cartella:
+#   configmap-test.yaml        valori non sensibili di TEST (ConfigMap backend-config)
+#   secret-example-test.yaml   SOLO ESEMPIO dei Secret di TEST, con valori finti: non è
+#                              nell'elenco resources, kubectl apply -k non lo applica
+#   namespace.yaml             il namespace lastmile-test
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# un namespace suo, come PROD: oggetti e Secret di TEST separati da tutto il resto
+namespace: lastmile-test
+
+resources:
+  - namespace.yaml
+  - ../../k8s/base
+  - configmap-test.yaml
+
+# Le immagini costruite nel DEV (docker compose build), con lo stesso tag (la versione, mai
+# latest), caricate nel registry del cluster di TEST. Come si preparano:
+# docs/deploy-kubernetes.md, "Immagini".
+images:
+  - name: lastmile/utenti
+    newName: localhost:32000/lastmile/utenti
+    newTag: 2.5.0
+  - name: lastmile/spedizioni
+    newName: localhost:32000/lastmile/spedizioni
+    newTag: 2.5.1
+  - name: lastmile/frontend
+    newName: localhost:32000/lastmile/frontend
+    newTag: 1.6.0

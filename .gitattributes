@@ -1,0 +1,2 @@
+# script eseguiti in container Linux (sh): sempre fine riga LF, anche su Windows con core.autocrlf
+db/inizializza.sh text eol=lf
