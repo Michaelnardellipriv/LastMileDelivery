@@ -12,7 +12,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"reflect"
 	"strings"
 )
 
@@ -31,8 +30,7 @@ func utente(ctx context.Context) string {
 	return "-"
 }
 
-//funzione che logga un evento nel seguente formato audit utente=operatore:3 azione=spedizione_stato spedizione=42 da=assegnata a=ritirata
-//check: controllare che nei log non vengano scritte troppe cose inutili ogni secondo e info sensibili se in produzione 
+// Evento scrive una riga di audit. campi sono coppie nome, valore.
 func Evento(ctx context.Context, azione string, campi ...any) {
 	var b strings.Builder
 	b.WriteString("audit utente=")
@@ -40,22 +38,9 @@ func Evento(ctx context.Context, azione string, campi ...any) {
 	b.WriteString(" azione=")
 	b.WriteString(azione)
 	for i := 0; i+1 < len(campi); i += 2 {
-		fmt.Fprintf(&b, " %v=%s", campi[i], pulisci(valore(campi[i+1])))
+		fmt.Fprintf(&b, " %v=%s", campi[i], pulisci(fmt.Sprint(campi[i+1])))
 	}
 	log.Print(b.String())
-}
-
-// valore: un puntatore (es. *int64 di un campo JSON facoltativo) si scrive con il valore a
-// cui punta, non con l'indirizzo di memoria; nil diventa "-".
-func valore(v any) string {
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Pointer {
-		if rv.IsNil() {
-			return "-"
-		}
-		return fmt.Sprint(rv.Elem().Interface())
-	}
-	return fmt.Sprint(v)
 }
 
 // pulisci: niente a capo né spazi nei valori, così una riga resta una riga (un valore
