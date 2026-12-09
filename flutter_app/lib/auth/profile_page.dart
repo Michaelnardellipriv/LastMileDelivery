@@ -1,11 +1,9 @@
 // Area personale: dati dell'utente autenticato + cambio password.
 //
-// Due modalità, come il resto dell'app:
-//  - ProfilePage.backend → utente entrato col login (JWT). Il backend NON ha un GET /api/auth/me:
-//    i dati del profilo (id_utente, id del ruolo, ruolo, nome, cognome, email, scade_il) sono quelli
-//    restituiti da POST /api/auth/login e salvati nella [Sessione]. Il cambio password usa
-//    POST /api/auth/cambio-password con `Authorization: Bearer <JWT>` (lo aggiunge ApiClient).
-//  - ProfilePage.demo → utente della demo locale (API_BASE vuoto): nessuna rete, nessun token.
+// Utente entrato col login (JWT). Il backend NON ha un GET /api/auth/me: i dati del profilo
+// (id_utente, id del ruolo, ruolo, nome, cognome, email, scade_il) sono quelli restituiti da
+// POST /api/auth/login e salvati nella [Sessione]. Il cambio password usa
+// POST /api/auth/cambio-password con `Authorization: Bearer <JWT>` (lo aggiunge ApiClient).
 //
 // Layout responsive:
 //  - ≥ 840 px (web/desktop/tablet orizzontale): due colonne, profilo a sinistra e password a destra;
@@ -20,7 +18,7 @@ const _larghezzaDueColonne = 840.0;
 const _larghezzaMassimaContenuto = 1000.0;
 const _larghezzaMassimaScheda = 560.0;
 
-/// Quello che la schermata mostra dell'utente, qualunque sia la fonte (sessione del backend o demo).
+/// Quello che la schermata mostra dell'utente (dalla sessione del login).
 class _DatiProfilo {
   const _DatiProfilo({
     required this.idUtente,
@@ -28,13 +26,11 @@ class _DatiProfilo {
     required this.ruolo,
     required this.email,
     this.idRuolo,
-    this.telefono,
     this.scadenzaSessione,
   });
   final int idUtente;
   final int? idRuolo;
   final String nome, ruolo, email;
-  final String? telefono; // solo demo: il backend non restituisce il telefono
   final DateTime? scadenzaSessione;
 
   String get iniziali {
@@ -49,20 +45,13 @@ class ProfilePage extends StatefulWidget {
   /// senza rete (nome, ruolo, scadenza del token).
   const ProfilePage.backend({super.key, required ApiClient api, required Sessione sessione, required this.onLogout})
       : _api = api,
-        _sessione = sessione,
-        _utenteDemo = null;
+        _sessione = sessione;
 
-  const ProfilePage.demo({super.key, required Utente utente, required this.onLogout})
-      : _api = null,
-        _sessione = null,
-        _utenteDemo = utente;
+  final ApiClient _api;
+  final Sessione _sessione;
 
-  final ApiClient? _api;
-  final Sessione? _sessione;
-  final Utente? _utenteDemo;
-
-  /// Chi apre la pagina decide cosa significa uscire (in entrambi i casi: chiudere le schermate
-  /// aperte e chiamare `store.esci()`, che cancella il JWT dal dispositivo).
+  /// Chi apre la pagina decide cosa significa uscire (chiudere le schermate aperte e chiamare
+  /// `store.esci()`, che cancella il JWT dal dispositivo).
   final VoidCallback onLogout;
 
   @override
@@ -70,13 +59,9 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  /// Dati del profilo: dalla sessione del login (backend) o dall'utente demo. Nessuna chiamata di rete.
+  /// Dati del profilo: dalla sessione del login. Nessuna chiamata di rete.
   _DatiProfilo get _dati {
-    final u = widget._utenteDemo;
-    if (u != null) {
-      return _DatiProfilo(idUtente: u.id, nome: u.nomeCompleto, ruolo: ruoloNome[u.ruolo]!, email: u.email, telefono: u.tel);
-    }
-    final s = widget._sessione!;
+    final s = widget._sessione;
     return _DatiProfilo(
       idUtente: s.idUtente,
       idRuolo: s.idRuolo,
@@ -89,24 +74,18 @@ class _ProfilePageState extends State<ProfilePage> {
 
   /// Chiamata dalla scheda "Password" quando il form è valido.
   Future<void> _cambiaPassword(String attuale, String nuova) async {
-    final api = widget._api;
-    if (api == null) {
-      // Demo: nessun backend che verifichi o salvi la password, si simula solo l'attesa.
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      return;
-    }
     // ── CHIAMATA API: POST /api/auth/cambio-password ──
     // Corpo {"password_attuale": "...", "nuova_password": "..."}; il JWT nell'header identifica
     // l'utente, quindi l'id NON viaggia nel corpo (non si può cambiare la password di un altro).
     // Esiti: 204 ok · 400 dati non validi (dettagli per campo) · 403 password attuale errata ·
     // 401 token scaduto → logout automatico (vedi ApiClient.cambiaPassword).
-    await api.cambiaPassword(attuale: attuale, nuova: nuova);
+    await widget._api.cambiaPassword(attuale: attuale, nuova: nuova);
   }
 
   @override
   Widget build(BuildContext context) {
     final profilo = _SezioneProfilo(dati: _dati, onLogout: widget.onLogout);
-    final password = _SezioneCambioPassword(demo: widget._api == null, onInvia: _cambiaPassword);
+    final password = _SezioneCambioPassword(onInvia: _cambiaPassword);
     return Scaffold(
       appBar: AppBar(title: const Text('Il mio profilo')),
       body: SafeArea(
@@ -206,7 +185,6 @@ class _SezioneProfilo extends StatelessWidget {
           Center(child: Chip(avatar: const Icon(Icons.badge_outlined, size: 18), label: Text(d.ruolo))),
           const Divider(height: 32),
           _Riga(icona: Icons.mail_outline, etichetta: 'Email', valore: d.email),
-          if (d.telefono != null) _Riga(icona: Icons.phone_outlined, etichetta: 'Telefono', valore: d.telefono!),
           _Riga(icona: Icons.tag, etichetta: 'ID utente', valore: '${d.idUtente}'),
           if (d.idRuolo != null) _Riga(icona: Icons.numbers, etichetta: 'ID nel ruolo', valore: '${d.idRuolo}'),
           if (d.scadenzaSessione != null)
@@ -240,10 +218,9 @@ class _Riga extends StatelessWidget {
 // ───────────────────────────── Scheda "Password" ─────────────────────────────
 
 class _SezioneCambioPassword extends StatefulWidget {
-  const _SezioneCambioPassword({required this.demo, required this.onInvia});
-  final bool demo;
+  const _SezioneCambioPassword({required this.onInvia});
 
-  /// Esegue il cambio (chiamata API o simulazione demo) e lancia ErroreApi se fallisce.
+  /// Esegue il cambio (chiamata API) e lancia ErroreApi se fallisce.
   final Future<void> Function(String attuale, String nuova) onInvia;
 
   @override
@@ -314,10 +291,7 @@ class _SezioneCambioPasswordState extends State<_SezioneCambioPassword> {
       _attuale.clear();
       _nuova.clear();
       _conferma.clear();
-      mostraEsito(
-        context,
-        widget.demo ? 'Modalità demo: nessuna password è stata realmente modificata.' : 'Password aggiornata correttamente.',
-      );
+      mostraEsito(context, 'Password aggiornata correttamente.');
     } on ErroreApi catch (e) {
       if (mounted) _gestisciErrore(e);
     } catch (_) {
@@ -376,10 +350,6 @@ class _SezioneCambioPasswordState extends State<_SezioneCambioPassword> {
                 'Per sicurezza ti chiediamo la password attuale prima di impostarne una nuova.',
                 style: tema.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
-              if (widget.demo) ...[
-                const SizedBox(height: 8),
-                Text('Modalità demo: la password non viene modificata.', style: tema.textTheme.bodySmall),
-              ],
               const SizedBox(height: 24),
               CampoPassword(
                 controller: _attuale,

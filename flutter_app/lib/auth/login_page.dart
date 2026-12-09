@@ -41,8 +41,6 @@ class _LoginPageState extends State<LoginPage> {
   List<RuoloApi>? _ruoliAmmessi;
   RuoloApi? _ruoloScelto;
 
-  bool get _demo => apiBase.isEmpty;
-
   @override
   void initState() {
     super.initState();
@@ -79,22 +77,18 @@ class _LoginPageState extends State<LoginPage> {
         _mostraMessaggio('Scegli con quale ruolo accedere.');
         return;
       }
-      if (_demo) {
-        _accediDemo(email);
-      } else {
-        // ── CHIAMATA API: POST /api/auth/login con le credenziali ──
-        final sessione = await AuthApi.login(
-          base: apiBase,
-          email: email,
-          password: _password.text,
-          ruolo: _ruoloScelto, // null se l'utente ha un solo ruolo: il campo non viene inviato
-          client: widget.client,
-        );
-        // ── JWT: salvato in modo sicuro (flutter_secure_storage) e tenuto in memoria nello store.
-        // `store` notifica e main.dart instrada l'utente alla schermata del suo ruolo
-        // (AreaRiservata), quindi questa pagina viene sostituita: nessun Navigator qui.
-        await store.avviaSessione(sessione);
-      }
+      // ── CHIAMATA API: POST /api/auth/login con le credenziali ──
+      final sessione = await AuthApi.login(
+        base: apiBase,
+        email: email,
+        password: _password.text,
+        ruolo: _ruoloScelto, // null se l'utente ha un solo ruolo: il campo non viene inviato
+        client: widget.client,
+      );
+      // ── JWT: salvato in modo sicuro (flutter_secure_storage) e tenuto in memoria nello store.
+      // `store` notifica e main.dart instrada l'utente alla schermata del suo ruolo
+      // (AreaRiservata), quindi questa pagina viene sostituita: nessun Navigator qui.
+      await store.avviaSessione(sessione);
     } on ErroreApi catch (e) {
       if (!mounted) return;
       final dettaglioRuolo = e.status == 400 ? e.messaggioCampo('ruolo') : null;
@@ -114,14 +108,6 @@ class _LoginPageState extends State<LoginPage> {
     } finally {
       if (mounted) setState(() => _inCorso = false);
     }
-  }
-
-  /// Modalità demo (API_BASE vuoto): non c'è un backend che verifichi la password,
-  /// si controlla solo che l'email sia di un utente di prova.
-  void _accediDemo(String email) {
-    final u = store.utenti.where((u) => u.email == email.toLowerCase()).firstOrNull;
-    if (u == null) throw ErroreApi(401, 'utente demo sconosciuto');
-    store.login(u.id);
   }
 
   /// Testi per gli status che POST /api/auth/login può restituire (vedi ErroreApi.perUtente):
@@ -244,7 +230,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
         const SizedBox(height: 8),
         _pulsante(cs),
-        if (_demo) _sezioneDemo(tema) else if (kDebugMode) _accessoSviluppo(),
+        if (kDebugMode) _accessoSviluppo(),
       ],
     );
   }
@@ -314,28 +300,6 @@ class _LoginPageState extends State<LoginPage> {
                 )
               : const Text('Accedi', style: TextStyle(fontSize: 16)),
         ),
-      );
-
-  /// Modalità demo: spiega cosa succede e permette di compilare il form con un utente di prova.
-  Widget _sezioneDemo(ThemeData tema) => Padding(
-        padding: const EdgeInsets.only(top: 24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Modalità demo: dati locali, la password non viene verificata.', style: tema.textTheme.bodySmall),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            for (final u in store.utenti)
-              ActionChip(
-                avatar: const Icon(Icons.person_outline, size: 16),
-                label: Text('${u.nomeCompleto} · ${ruoloNome[u.ruolo]}', style: const TextStyle(fontSize: 12)),
-                onPressed: _inCorso
-                    ? null
-                    : () {
-                        _email.text = u.email;
-                        _password.text = 'demo';
-                      },
-              ),
-          ]),
-        ]),
       );
 
   /// Solo in debug: il backend accetta ancora gli header X-Id-* se IDENTITA_HEADER_SVILUPPO=attiva.

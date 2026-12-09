@@ -30,6 +30,7 @@ var intestazioni = []struct {
 	{"X-Id-Amministratore", Amministratore},
 }
 
+//funzione che mi ritorna l'errore di non autenticato a livello http response
 func nonAutenticato(w http.ResponseWriter, messaggio string) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	httpx.ScriviErrore(w, http.StatusUnauthorized, messaggio)
@@ -53,12 +54,15 @@ type controlloSessione interface {
 func Richiedi(sessioni controlloSessione, utenti verificaUtente, token verificaToken, ammettiHeaderID bool) httpx.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			//verifica che ci sia il token nella header 
 			if autorizzazione := r.Header.Get("Authorization"); autorizzazione != "" {
 				valore, ok := strings.CutPrefix(autorizzazione, "Bearer ")
 				if !ok || strings.TrimSpace(valore) == "" {
 					nonAutenticato(w, "intestazione Authorization non valida: usare Bearer <token>")
 					return
 				}
+
+				//verifica che il token sia valido 
 				rich, err := token.Verifica(strings.TrimSpace(valore))
 				if err != nil {
 					nonAutenticato(w, "token non valido o scaduto: rifare il login")
@@ -68,6 +72,7 @@ func Richiedi(sessioni controlloSessione, utenti verificaUtente, token verificaT
 					nonAutenticato(w, "token senza sessione: rifare il login")
 					return
 				}
+				//controlla che la sessione non sia revocata o scaduta
 				rich, err = sessioni.Controlla(r.Context(), rich)
 				if err != nil {
 					audit.Evento(audit.ConUtente(r.Context(), rich.String()), "accesso_rifiutato",
@@ -75,6 +80,8 @@ func Richiedi(sessioni controlloSessione, utenti verificaUtente, token verificaT
 					httpx.RispondiErrore(w, r, err)
 					return
 				}
+				//salvo le info su chi ha fatto la chiamata e di quale sede fa parte nel contesto della chiamata http
+				// cosi non mi trascino gli stessi parametri verso le varie funzioni
 				next.ServeHTTP(w, r.WithContext(NelContesto(r.Context(), rich)))
 				return
 			}
@@ -82,7 +89,7 @@ func Richiedi(sessioni controlloSessione, utenti verificaUtente, token verificaT
 				nonAutenticato(w, "utente non identificato: fare il login e usare Authorization: Bearer <token>")
 				return
 			}
-
+			//gestisco il caso degli x-id 
 			var rich Richiedente
 			var valore string
 			trovate := 0

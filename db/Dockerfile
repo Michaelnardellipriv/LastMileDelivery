@@ -3,10 +3,11 @@
 #   docker build --build-arg PARTE=globale    -t lastmile/db-globale    db/
 #   docker build --build-arg PARTE=spedizioni -t lastmile/db-spedizioni db/
 #
-# DATI=prova (predefinito, DEV e TEST) carica anche i dati di prova, con utenti dalla
-# password nota. Per PROD: DATI=nessuno, solo lo schema (il primo amministratore si crea
-# con db/globale/primo_amministratore.sql, vedi docs/deployment.md).
-#   docker build --build-arg PARTE=globale --build-arg DATI=nessuno -t lastmile/db-globale:2.1.0-prod db/
+# Serve solo al DEV (docker compose): in TEST e PROD i database sono PostgreSQL esterni al
+# cluster, preparati con db/inizializza.sh (docs/deploy-kubernetes.md, "Database esterni").
+#
+# DATI=prova (predefinito) carica anche i dati di prova, con utenti dalla password nota.
+# DATI=nessuno: solo lo schema (nel DEV, il database del gruppo di sedi 1).
 FROM postgres:16
 
 ARG PARTE=globale

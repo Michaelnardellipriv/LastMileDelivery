@@ -1,17 +1,18 @@
 # I manifest comuni a tutti gli ambienti. Non si applica da solo: si usa un ambiente,
-#   kubectl apply -k k8s/test      (TEST: Docker Desktop / MicroK8s, lastmile.test)
-#   kubectl apply -k k8s/prod      (PROD: vedi docs/deployment.md)
-# Ogni ambiente cambia solo quello che deve (immagini, nome host, certificato, repliche,
-# volumi): il resto è uguale, così TEST prova davvero quello che andrà in PROD.
-# I valori qui sono quelli di TEST.
+#   kubectl apply -k config/test   (TEST: lastmile.test, Let's Encrypt)
+#   kubectl apply -k config/prod   (PROD: vedi docs/deployment.md)
+# Ogni ambiente ha la sua cartella in config/, con il suo namespace, la sua ConfigMap
+# backend-config, il suo Secret di esempio e il registry delle immagini; il tag delle
+# immagini è la versione, uguale in tutti gli ambienti. Il resto (repliche, probe,
+# certificato Let's Encrypt) è uguale, così TEST prova davvero quello che andrà in PROD.
+# Il nome host dell'Ingress qui è quello di TEST: PROD lo cambia con ingress-patch.yaml.
+#
+# I database NON sono nel cluster: in TEST e in PROD sono PostgreSQL esterni (servizio
+# gestito o server a parte), preparati una volta con db/inizializza.sh. I servizi li
+# trovano con i DATABASE_URL dei Secret utenti-secret e spedizioni-secret.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - configmap.yaml
-  - deployment-db-globale.yaml
-  - service-db-globale.yaml
-  - deployment-db-spedizioni.yaml
-  - service-db-spedizioni.yaml
   - deployment-utenti.yaml
   - service-utenti.yaml
   - deployment-spedizioni.yaml

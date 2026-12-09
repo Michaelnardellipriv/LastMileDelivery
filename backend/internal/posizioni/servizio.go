@@ -42,9 +42,16 @@ func NuovoServizio(a archivio) *Servizio {
 	return &Servizio{archivio: a}
 }
 
-func (s *Servizio) Invia(ctx context.Context, r identita.Richiedente, lat, lon *float64) (int64, error) {
+func soloCorriere(r identita.Richiedente) error {
 	if r.Ruolo != identita.Corriere {
-		return 0, &errori.NonAutorizzato{Messaggio: "solo un corriere può inviare la propria posizione"}
+		return &errori.NonAutorizzato{Messaggio: "solo un corriere può inviare la propria posizione"}
+	}
+	return nil
+}
+
+func (s *Servizio) Invia(ctx context.Context, r identita.Richiedente, lat, lon *float64) (int64, error) {
+	if err := soloCorriere(r); err != nil {
+		return 0, err
 	}
 	e := &errori.Validazione{}
 	coordinata := func(campo string, v *float64, limite float64) {

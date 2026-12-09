@@ -97,6 +97,14 @@ var ruoliInElenco = map[identita.Ruolo]string{
 	identita.Cliente:   "cliente",
 }
 
+// operatoreOAmministratore: chi può modificare un utente (l'operatore solo i dati dei clienti)
+func operatoreOAmministratore(r identita.Richiedente) error {
+	if r.Ruolo != identita.Amministratore && r.Ruolo != identita.Operatore {
+		return &errori.NonAutorizzato{Messaggio: "solo amministratori e operatori logistici possono modificare gli utenti"}
+	}
+	return nil
+}
+
 func soloAmministratore(r identita.Richiedente, azione string) error {
 	if r.Ruolo != identita.Amministratore {
 		return &errori.NonAutorizzato{Messaggio: "solo un amministratore può " + azione}
@@ -206,7 +214,7 @@ func (s *Servizio) ModificaUtente(ctx context.Context, r identita.Richiedente, i
 			return Utente{}, &errori.NonAutorizzato{Messaggio: "solo un amministratore può disattivare un utente, reimpostarne la password o cambiarne la sede"}
 		}
 	default:
-		return Utente{}, &errori.NonAutorizzato{Messaggio: "solo amministratori e operatori logistici possono modificare gli utenti"}
+		return Utente{}, operatoreOAmministratore(r)
 	}
 	e := &errori.Validazione{}
 	if m.vuota() {

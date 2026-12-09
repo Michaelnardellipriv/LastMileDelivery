@@ -14,7 +14,9 @@ spec:
           # app Flutter compilata per il web, servita da nginx (flutter_app/Dockerfile).
           # Nessuna configurazione: l'app chiama l'API sullo stesso host, che l'Ingress
           # manda ai due microservizi (/api)
-          image: localhost:32000/lastmile/frontend:1.6.0
+          # registry e tag (la versione, uguale in ogni ambiente) li mette l'ambiente:
+          # images in config/test/kustomization.yaml e config/prod/kustomization.yaml
+          image: lastmile/frontend
           ports: [{ containerPort: 8080 }]
           readinessProbe:
             httpGet: { path: /health, port: 8080 }

@@ -1,6 +1,8 @@
 # Frontend web (area riservata: operatori, corrieri, amministratore).
-#   docker build -t lastmile/frontend:1.0.0 flutter_app
-#   docker run --rm -p 8081:8080 lastmile/frontend:1.0.0
+# Si costruisce una volta sola, con docker compose (servizio frontend del DEV), con il tag
+# della versione; TEST e PROD usano la stessa immagine con lo stesso tag:
+#   docker compose --env-file config/dev/dev.env build frontend      # lastmile/frontend:1.6.0
+#   docker run --rm -p 8081:8080 lastmile/frontend:1.6.0
 # Senza API_BASE l'app chiama l'API sullo stesso indirizzo della pagina: dietro l'Ingress
 # "/" va al frontend e "/api" al backend, quindi la stessa immagine va bene in ogni ambiente.
 

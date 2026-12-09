@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"time"
@@ -25,14 +24,18 @@ type Client struct {
 	http   *http.Client
 }
 
-// NuovoClient: base è l'indirizzo dell'altro servizio (es. http://utenti-svc:8080).
-// Con trasporto nil si usa la rete; TrasportoLocale serve quando i due servizi girano
-// nello stesso processo (sviluppo).
+// funzione che restituisce un oggetto client per interrogare il microservizio definito nell oggetto
+
 func NuovoClient(nome, base, chiave string, trasporto http.RoundTripper) *Client {
 	return &Client{
+		//nome del client
 		nome:   nome,
+		//base url del microservizio da chiamare  
 		base:   strings.TrimRight(base, "/"),
+		//chiave interna che deve usare il client per chiamare il microservizio autenticandosi
 		chiave: chiave,
+		//client http per comunicare in http con il microservizio 
+		// il trasporto definisce i dettagli di piu basso livello della connessione http
 		http:   &http.Client{Timeout: 5 * time.Second, Transport: trasporto},
 	}
 }
@@ -140,6 +143,13 @@ func (c *Client) GruppoDellaSede(ctx context.Context, idSede int64) (int, bool, 
 	return *s.Gruppo, true, nil
 }
 
+// MotiviAttivi: i motivi pubblici attivi, uguali per tutte le sedi (database globale).
+func (c *Client) MotiviAttivi(ctx context.Context) ([]string, error) {
+	var r Motivi
+	err := c.chiama(ctx, http.MethodGet, PercorsoMotivi, nil, &r)
+	return r.Attivi, err
+}
+
 // ===== Servizio spedizioni =====
 
 // Gruppi: i gruppi di sedi che hanno un database delle spedizioni.
@@ -165,18 +175,4 @@ func (c *Client) RevocaSessioni(ctx context.Context, sessioni []SessioneRevocata
 		return nil
 	}
 	return c.chiama(ctx, http.MethodPost, PercorsoSessioniRevocate, RichiestaRevoca{Sessioni: sessioni}, nil)
-}
-
-// TrasportoLocale manda la richiesta direttamente all'handler dell'altro servizio,
-// senza rete: serve quando i due servizi girano nello stesso processo (cmd/server).
-func TrasportoLocale(h http.Handler) http.RoundTripper {
-	return trasportoLocale{h}
-}
-
-type trasportoLocale struct{ h http.Handler }
-
-func (t trasportoLocale) RoundTrip(req *http.Request) (*http.Response, error) {
-	rec := httptest.NewRecorder()
-	t.h.ServeHTTP(rec, req)
-	return rec.Result(), nil
 }

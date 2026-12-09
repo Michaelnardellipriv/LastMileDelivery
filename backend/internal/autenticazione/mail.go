@@ -12,11 +12,14 @@ import (
 	"strings"
 )
 
-type Postino interface {
+// ServizioEmail manda le mail del backend (credenziali del nuovo account, link di recupero
+// della password). Due implementazioni: ServizioEmailSMTP, che le invia davvero, e
+// ServizioEmailLog, che al posto dell'invio le scrive nel log (quando SMTP_HOST non c'è).
+type ServizioEmail interface {
 	Invia(ctx context.Context, destinatario, oggetto, testo string) error
 }
 
-type PostinoSMTP struct {
+type ServizioEmailSMTP struct {
 	Host     string
 	Porta    string
 	Utente   string
@@ -24,7 +27,7 @@ type PostinoSMTP struct {
 	Mittente string
 }
 
-func (p PostinoSMTP) Invia(_ context.Context, destinatario, oggetto, testo string) error {
+func (p ServizioEmailSMTP) Invia(_ context.Context, destinatario, oggetto, testo string) error {
 	if strings.ContainsAny(destinatario, "\r\n") {
 		return fmt.Errorf("indirizzo destinatario non valido")
 	}
@@ -50,14 +53,14 @@ func (p PostinoSMTP) Invia(_ context.Context, destinatario, oggetto, testo strin
 	return err // connessione, TLS: non contengono il destinatario
 }
 
-// PostinoLog sostituisce l'invio quando SMTP_HOST non c'è. Il testo di una mail può
+// ServizioEmailLog sostituisce l'invio quando SMTP_HOST non c'è. Il testo di una mail può
 // contenere una password o un link di recupero: lo scrive nel log solo in sviluppo
 // (MostraTesto, header X-Id-* attivi); altrimenti solo l'oggetto.
-type PostinoLog struct {
+type ServizioEmailLog struct {
 	MostraTesto bool
 }
 
-func (p PostinoLog) Invia(_ context.Context, destinatario, oggetto, testo string) error {
+func (p ServizioEmailLog) Invia(_ context.Context, destinatario, oggetto, testo string) error {
 	if !p.MostraTesto {
 		log.Printf("mail NON inviata (SMTP_HOST non impostata), oggetto %q: testo omesso (contiene credenziali)", oggetto)
 		return nil

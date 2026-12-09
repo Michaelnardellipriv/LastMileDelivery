@@ -14,17 +14,12 @@ DateTime? _data(Object? v) => v == null ? null : DateTime.parse(v as String).toL
 /// Parametri della gestione delle spedizioni di una sede (GET /api/sedi/{id}/impostazioni).
 class Impostazioni {
   final int giorniVisibilitaCliente, maxTentativiRitiro, maxTentativiConsegna, intervalloPosizioneSec;
-  final DateTime? modificateIl;
-  final int? idAmministratoreModifica;
-  Impostazioni(this.giorniVisibilitaCliente, this.maxTentativiRitiro, this.maxTentativiConsegna, this.intervalloPosizioneSec,
-      this.modificateIl, this.idAmministratoreModifica);
+  Impostazioni(this.giorniVisibilitaCliente, this.maxTentativiRitiro, this.maxTentativiConsegna, this.intervalloPosizioneSec);
   factory Impostazioni.daJson(Map<String, dynamic> j) => Impostazioni(
         j['giorni_visibilita_cliente'] as int,
         j['max_tentativi_ritiro'] as int,
         j['max_tentativi_consegna'] as int,
         j['intervallo_posizione_sec'] as int,
-        _data(j['modificate_il']),
-        j['id_amministratore_modifica'] as int?,
       );
 
   /// Valori per nome del campo JSON, nello stesso ordine della pagina.

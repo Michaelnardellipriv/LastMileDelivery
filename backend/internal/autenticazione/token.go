@@ -12,7 +12,7 @@ import (
 
 	"lastmiledelivery/backend/internal/identita"
 )
-
+//dichiaro inte
 var (
 	intestazioneJWT    = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	errTokenNonValido  = errors.New("token non valido o scaduto")
@@ -22,25 +22,20 @@ var (
 	}
 )
 
-// durataSessionePredefinita: per quanto tempo dopo il login un token si può rinnovare.
-// Oltre, si rifà il login: un token rubato non si allunga all'infinito.
-const durataSessionePredefinita = 12 * time.Hour
-
 type Firmatario struct {
 	segreto        []byte
 	durata         time.Duration // durata di un token (DURATA_TOKEN)
-	durataSessione time.Duration // durata massima della sessione (DURATA_SESSIONE)
+	durataSessione time.Duration // finestra di rinnovo dopo la scadenza del token (DURATA_SESSIONE)
 	adesso         func() time.Time
 }
 
-func NuovoFirmatario(segreto []byte, durata time.Duration) *Firmatario {
-	return &Firmatario{segreto: segreto, durata: durata, durataSessione: durataSessionePredefinita, adesso: time.Now}
-}
-
-// ConDurataSessione imposta quanto dura una sessione dal login (DURATA_SESSIONE).
-func (f *Firmatario) ConDurataSessione(d time.Duration) *Firmatario {
-	f.durataSessione = d
-	return f
+// NuovoFirmatario crea chi firma e verifica i token. Le durate sono due:
+//   - durata: quanto vale un token dall'emissione (DURATA_TOKEN, es. 15m);
+//   - durataSessione: per quanto tempo dopo la scadenza un token si può ancora rinnovare
+//     (DURATA_SESSIONE, es. 12h). Oltre, si rifà il login: un token rubato non si allunga
+//     all'infinito.
+func NuovoFirmatario(segreto []byte, durata, durataSessione time.Duration) *Firmatario {
+	return &Firmatario{segreto: segreto, durata: durata, durataSessione: durataSessione, adesso: time.Now}
 }
 
 func (f *Firmatario) DurataSessione() time.Duration { return f.durataSessione }
@@ -93,11 +88,7 @@ func (f *Firmatario) Verifica(token string) (identita.Richiedente, error) {
 	return richiedente(c), nil
 }
 
-// VerificaPerRinnovo controlla la firma ma accetta anche un token scaduto, purché non da
-// più della durata massima di una sessione: così un'app rimasta senza rete o sospesa per
-// più di un quarto d'ora rinnova senza rifare il login. Il token scaduto non vale per
-// nient'altro, e il rinnovo controlla nel database che la sessione sia ancora aperta e
-// l'utente attivo (Servizio.Rinnova).
+// funzione che rinnova il token se questo non è scaduto dopo la durata della sessione altrimenti da errore
 func (f *Firmatario) VerificaPerRinnovo(token string) (identita.Richiedente, error) {
 	c, err := f.leggi(token)
 	if err != nil {
@@ -113,7 +104,7 @@ func richiedente(c rivendicazioni) identita.Richiedente {
 	return identita.Richiedente{Ruolo: identita.Ruolo(c.Ruolo), ID: c.ID, IDSede: c.Sede, Sessione: c.Sessione}
 }
 
-// leggi controlla la firma e il ruolo e restituisce le rivendicazioni.
+// funzione che estrae i dati che contiene il token e lo valida e restituisce l'oggetto che rappresenta la nuova identita del cliente
 func (f *Firmatario) leggi(token string) (rivendicazioni, error) {
 	var c rivendicazioni
 	parti := strings.Split(token, ".")
@@ -135,7 +126,7 @@ func (f *Firmatario) leggi(token string) (rivendicazioni, error) {
 	}
 	return c, nil
 }
-
+// firma il token 
 func (f *Firmatario) firma(dati string) string {
 	m := hmac.New(sha256.New, f.segreto)
 	m.Write([]byte(dati))

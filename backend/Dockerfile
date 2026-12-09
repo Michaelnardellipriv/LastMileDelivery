@@ -1,8 +1,10 @@
 # Immagine di uno dei due microservizi: SERVIZIO=utenti oppure SERVIZIO=spedizioni
-# (cmd/utenti, cmd/spedizioni). Stesso codice, due programmi, due immagini:
-#   docker build --build-arg SERVIZIO=utenti     -t lastmile/utenti:2.0.0     backend
-#   docker build --build-arg SERVIZIO=spedizioni -t lastmile/spedizioni:2.0.0 backend
-# Con SERVIZIO=server si ottiene il server di sviluppo (i due insieme, due database).
+# (cmd/utenti, cmd/spedizioni). Stesso codice, due programmi, due immagini. Si costruiscono
+# una volta sola, con docker compose, con il tag della versione (lastmile/utenti:2.5.0);
+# TEST e PROD usano le stesse immagini con lo stesso tag, copiate nel loro registry:
+#   docker compose --env-file config/dev/dev.env build utenti spedizioni
+#   docker tag lastmile/utenti:2.5.0 localhost:32000/lastmile/utenti:2.5.0
+# poi docker push (docs/deploy-kubernetes.md, "Immagini").
 
 # fase 1: compila
 FROM golang:1.26-alpine AS build

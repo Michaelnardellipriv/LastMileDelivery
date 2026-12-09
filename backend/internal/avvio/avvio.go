@@ -1,12 +1,10 @@
-// Package avvio raccoglie ciò che serve ad avviare i servizi (cmd/utenti,
-// cmd/spedizioni e cmd/server): lettura della configurazione dalle variabili
+// Package avvio raccoglie ciò che serve ad avviare i servizi (cmd/utenti e
+// cmd/spedizioni): lettura della configurazione dalle variabili
 // d'ambiente, collegamento al database e spegnimento ordinato.
 package avvio
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -26,6 +24,7 @@ import (
 	"lastmiledelivery/backend/internal/server"
 )
 
+//funzione per le variabili d'ambienete dove se la variabile è nulla o vuota restituisce il default passato come argomento
 func Valore(chiave, predefinito string) string {
 	if v := os.Getenv(chiave); v != "" {
 		return v
@@ -33,7 +32,7 @@ func Valore(chiave, predefinito string) string {
 	return predefinito
 }
 
-// Obbligatoria legge una variabile che deve esserci.
+// funzione per validare le variabili d'ambiente senza default 
 func Obbligatoria(chiave string) (string, error) {
 	v := os.Getenv(chiave)
 	if v == "" {
@@ -42,39 +41,40 @@ func Obbligatoria(chiave string) (string, error) {
 	return v, nil
 }
 
-// Contesto si chiude con Ctrl+C o con il SIGTERM che manda Kubernetes.
+// Funzione che collega al main i segnali di ctrl c e stop di docker e k8s per fare in modo che il backend go venga avvisato e possa prima finire le poprie attività e poi spegnersi gracefully.
 func Contesto() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
-// Config legge la configurazione comune ai due servizi. Con casuale=true (cmd/server,
-// sviluppo) una CHIAVE_INTERNA mancante si sostituisce con una casuale, perché le
-// chiamate interne restano nel processo.
-func Config(ctx context.Context, chiaveCasuale bool) (server.Config, error) {
+// Config legge la configurazione comune ai due servizi.
+func Config(ctx context.Context) (server.Config, error) {
+	//setto una struct che contiene i cors ammessi
 	cors, err := httpx.NuovoCORS(os.Getenv("CORS_ORIGIN"))
 	if err != nil {
 		return server.Config{}, err
 	}
-	for _, vecchia := range []string{"MAX_TENTATIVI", "GIORNI_VISIBILITA_CLIENTE"} {
-		if os.Getenv(vecchia) != "" {
-			log.Printf("ATTENZIONE: %s non si usa più: il valore lo imposta l'amministratore per ogni sede con PATCH /api/sedi/{id}/impostazioni", vecchia)
-		}
-	}
+	
+	//imposta la struct del token 
 	firmatario, err := firmatarioToken()
 	if err != nil {
 		return server.Config{}, err
 	}
-	chiave, err := chiaveInterna(chiaveCasuale)
+	
+	//setto la pwd interna ai microservizi che si chiamano 
+	chiave, err := chiaveInterna()
 	if err != nil {
 		return server.Config{}, err
 	}
+
+	//imposto gli header per l'autenticazione nel ambiente dev
 	ammettiHeaderID := Valore("IDENTITA_HEADER_SVILUPPO", "attiva") == "attiva"
 	if ammettiHeaderID {
 		log.Println("ATTENZIONE: accettati anche gli header X-Id-* senza login, solo per sviluppo (IDENTITA_HEADER_SVILUPPO=disattiva per spegnerli)")
 	}
+	//restituisco l'oggetto con le configurazioni del backend 
 	return server.Config{
-		Firmatario: firmatario,
-		Postino:    postino(ammettiHeaderID),
+		Firmatario:    firmatario,
+		ServizioEmail: servizioEmail(ammettiHeaderID),
 		// pagina del FRONTEND a cui punta il link della mail: il servizio aggiunge "?token=<token>",
 		// che l'app legge per chiedere la nuova password (auth/recupero_link.dart)
 		LinkRecuperoPassword: Valore("LINK_RECUPERO_PASSWORD", "http://localhost:5173/"),
@@ -91,6 +91,7 @@ func Database(ctx context.Context, variabile string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
+	//funzione che mi connette al db
 	db, err := database.Collega(ctx, connessione)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", variabile, err)
@@ -99,19 +100,15 @@ func Database(ctx context.Context, variabile string) (*pgxpool.Pool, error) {
 	return db, nil
 }
 
-// GruppiSpedizioni si collega ai database delle spedizioni, uno per gruppo di sedi (mappa
-// sede → database): variabile è il gruppo 0, variabile_<n> il gruppo n (es.
-// DATABASE_URL_1). Senza variabili _<n> c'è il solo gruppo 0, come prima.
-//
-// Il gruppo 0 deve rispondere e dichiarare il gruppo giusto (tabella gruppo_database),
-// altrimenti il servizio non parte. Un altro gruppo che non risponde non ferma l'avvio:
-// verificati dice quali gruppi sono già stati controllati, gli altri si controllano al
-// primo uso (database.Gruppi) e intanto le loro sedi ricevono 503. Un database che risponde
-// ma dichiara un altro gruppo ferma l'avvio: è un errore di configurazione.
+//funzione che crea le connessioni ai db spedizioni di ogni sede 
+// e restituisce la lista dei pool e una lista con il codice di quelli verificati
 func GruppiSpedizioni(ctx context.Context, variabile string) (pool map[int]*pgxpool.Pool, verificati []int, err error) {
 	nomi := map[int]string{0: variabile}
+	//itero sulle env variable 
 	for _, voce := range os.Environ() {
+		//restiruisce la vriabile prima e dopo l'=
 		nome, valore, _ := strings.Cut(voce, "=")
+		//verifico se la variabile env è giusta 
 		resto, ok := strings.CutPrefix(nome, variabile+"_")
 		if !ok || strings.TrimSpace(valore) == "" {
 			continue
@@ -122,12 +119,15 @@ func GruppiSpedizioni(ctx context.Context, variabile string) (pool map[int]*pgxp
 		}
 		nomi[codice] = nome
 	}
+
+	//creo una mappa di pool e creo una funzione per chiuderli 
 	pool = map[int]*pgxpool.Pool{}
 	chiudi := func() {
 		for _, p := range pool {
 			p.Close()
 		}
 	}
+
 	for codice, nome := range nomi {
 		var db *pgxpool.Pool
 		if codice == 0 {
@@ -161,7 +161,8 @@ func GruppiSpedizioni(ctx context.Context, variabile string) (pool map[int]*pgxp
 
 // Servi avvia il server HTTP e lo spegne in ordine quando ctx si chiude.
 func Servi(ctx context.Context, nome string, handler http.Handler) error {
-	indirizzo := Valore("LISTEN_ADDR", Valore("HTTP_ADDR", "127.0.0.1:8080"))
+	// predefinito 0.0.0.0:8080 (tutte le interfacce): è quello che serve in un container
+	indirizzo := Valore("LISTEN_ADDR", Valore("HTTP_ADDR", "0.0.0.0:8080"))
 	srv := &http.Server{
 		Addr:              indirizzo,
 		Handler:           handler,
@@ -185,45 +186,39 @@ func Servi(ctx context.Context, nome string, handler http.Handler) error {
 		return srv.Shutdown(spegni)
 	}
 }
-
+//funzione che imposta la struct del token 
 func firmatarioToken() (*autenticazione.Firmatario, error) {
-	// breve: limita quanto vale un token copiato. La revoca (logout, disattivazione, cambio
-	// di sede, password nuova) è immediata comunque, perché ogni richiesta controlla la
-	// sessione nel database. L'app lo rinnova da sola (POST /api/auth/rinnova) finché la
-	// sessione è aperta.
+	
+
+	//imposta la durata del token 
 	durata, err := time.ParseDuration(Valore("DURATA_TOKEN", "15m"))
 	if err != nil || durata < time.Minute {
 		return nil, errors.New("DURATA_TOKEN deve essere una durata di almeno un minuto, es. 15m")
 	}
+	//imposta il jwt secret nel token 
+	// deve essere lo stesso nei due servizi (utenti firma i token, tutti e due li verificano),
+	// quindi va sempre impostato, anche nel DEV (config/dev/dev.env)
 	segreto := []byte(os.Getenv("JWT_SEGRETO"))
 	switch {
 	case len(segreto) == 0:
-		segreto = make([]byte, 32)
-		if _, err := rand.Read(segreto); err != nil {
-			return nil, err
-		}
-		log.Println("ATTENZIONE: JWT_SEGRETO non impostata, uso un segreto casuale: i token non valgono dopo un riavvio, " +
-			"né tra repliche o servizi diversi")
+		return nil, errors.New("JWT_SEGRETO non impostata: serve ai due servizi per firmare e verificare i token (la stessa per tutti e due)")
 	case len(segreto) < 32:
 		return nil, errors.New("JWT_SEGRETO deve essere lunga almeno 32 caratteri")
 	}
+	//imposta una durata per la sessione 
 	sessione, err := time.ParseDuration(Valore("DURATA_SESSIONE", "12h"))
 	if err != nil || sessione < durata {
 		return nil, errors.New("DURATA_SESSIONE deve essere una durata non minore di DURATA_TOKEN, es. 12h")
 	}
-	return autenticazione.NuovoFirmatario(segreto, durata).ConDurataSessione(sessione), nil
+	//imposta la struct del token 
+	return autenticazione.NuovoFirmatario(segreto, durata, sessione), nil
 }
 
-// chiaveInterna: la stessa per i due servizi (CHIAVE_INTERNA), almeno 32 caratteri.
-func chiaveInterna(casuale bool) (string, error) {
+// restituisce la chiave interna ovvero la password messa negli header delle richieste http 
+// in modo tale che i microservizi possano autenticarsi tra loro 
+func chiaveInterna() (string, error) {
 	chiave := os.Getenv("CHIAVE_INTERNA")
 	switch {
-	case chiave == "" && casuale:
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			return "", err
-		}
-		return hex.EncodeToString(b), nil
 	case chiave == "":
 		return "", errors.New("CHIAVE_INTERNA non impostata: serve ai due servizi per chiamarsi (la stessa per tutti e due)")
 	case len(chiave) < 32:
@@ -231,8 +226,8 @@ func chiaveInterna(casuale bool) (string, error) {
 	}
 	return chiave, nil
 }
-
-func postino(sviluppo bool) autenticazione.Postino {
+//funzione che settta il server di posta 
+func servizioEmail(sviluppo bool) autenticazione.ServizioEmail {
 	host := os.Getenv("SMTP_HOST")
 	if host == "" {
 		if sviluppo {
@@ -240,9 +235,9 @@ func postino(sviluppo bool) autenticazione.Postino {
 		} else {
 			log.Println("ATTENZIONE: SMTP_HOST non impostata, le mail non partono (e non finiscono nel log)")
 		}
-		return autenticazione.PostinoLog{MostraTesto: sviluppo}
+		return autenticazione.ServizioEmailLog{MostraTesto: sviluppo}
 	}
-	return autenticazione.PostinoSMTP{
+	return autenticazione.ServizioEmailSMTP{
 		Host:     host,
 		Porta:    Valore("SMTP_PORT", "587"),
 		Utente:   os.Getenv("SMTP_UTENTE"),

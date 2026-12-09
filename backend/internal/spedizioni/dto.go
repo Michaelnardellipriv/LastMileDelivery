@@ -21,6 +21,7 @@ type richiestaCrea struct {
 
 type richiestaModifica struct {
 	IsReso                *bool   `json:"is_reso"`
+	CodOrdine             *string `json:"cod_ordine"`
 	IDClienteMittente     *int64  `json:"id_cliente_mittente"`
 	IDClienteDestinatario *int64  `json:"id_cliente_destinatario"`
 	IDIndirizzoRitiro     *int64  `json:"id_indirizzo_ritiro"`
@@ -143,6 +144,7 @@ func (req richiestaModifica) versoDominio() (DatiSpedizione, error) {
 		IDIndirizzoRitiro:     req.IDIndirizzoRitiro,
 		IDIndirizzoSpedizione: req.IDIndirizzoSpedizione,
 	}
+	d.CodOrdine = req.CodOrdine
 	e := &errori.Validazione{}
 	if req.DataoraRichiesta != nil {
 		if t, ok := leggiData(e, "dataora_richiesta_spedizione", *req.DataoraRichiesta); ok {

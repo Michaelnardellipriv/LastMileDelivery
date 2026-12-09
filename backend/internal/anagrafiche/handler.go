@@ -241,6 +241,11 @@ func (h *Handler) cercaClienti(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) creaCliente(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloOperatore(identita.DalContesto(r.Context()), "creare un cliente"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaCliente
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return
@@ -303,6 +308,11 @@ func (h *Handler) cercaUtenti(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) creaUtente(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloAmministratore(identita.DalContesto(r.Context()), "creare corrieri e operatori"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaUtente
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return
@@ -322,6 +332,11 @@ func (h *Handler) creaUtente(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) modificaUtente(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := operatoreOAmministratore(identita.DalContesto(r.Context())); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
 		return
@@ -415,6 +430,11 @@ func (h *Handler) sede(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) creaSede(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloAmministratore(identita.DalContesto(r.Context()), "creare una sede"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaSede
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return
@@ -436,6 +456,11 @@ func (h *Handler) creaSede(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) modificaSede(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloAmministratore(identita.DalContesto(r.Context()), "modificare una sede"); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	id, ok := httpx.IDDalPercorso(w, r)
 	if !ok {
 		return

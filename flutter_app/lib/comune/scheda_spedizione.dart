@@ -88,8 +88,30 @@ class SezioneStorico extends StatelessWidget {
     final prima = v.prima ?? const {};
     final cambi = [
       for (final e in v.dopo.entries)
-        if (e.key != 'modificata_il') '${e.key.replaceAll('_', ' ')}: ${prima[e.key] ?? '—'} → ${e.value ?? '—'}',
+        if (e.key != 'modificata_il') '${_etichette[e.key] ?? e.key.replaceAll('_', ' ')}: ${_valore(e.key, prima[e.key])} → ${_valore(e.key, e.value)}',
     ];
     return cambi.isEmpty ? v.operazione : cambi.join('\n');
+  }
+
+  /// Nomi leggibili dei campi che l'operatore può cambiare (gli indirizzi arrivano dal
+  /// backend già in chiaro); gli altri si mostrano con il nome della colonna.
+  static const _etichette = {
+    'cod_ordine': "numero d'ordine",
+    'indirizzo_ritiro': 'indirizzo di ritiro',
+    'indirizzo_spedizione': 'indirizzo di consegna',
+    'dataora_richiesta_spedizione': 'richiesta il',
+    'id_cliente_mittente': 'mittente (id)',
+    'id_cliente_destinatario': 'destinatario (id)',
+    'is_reso': 'reso',
+  };
+
+  static String _valore(String campo, Object? v) {
+    if (v == null) return '—';
+    if (v is bool) return v ? 'sì' : 'no';
+    if (v is String && (campo.startsWith('dataora_') || campo.endsWith('_il'))) {
+      final d = DateTime.tryParse(v);
+      if (d != null) return fmtDataOra(d.toLocal());
+    }
+    return '$v';
   }
 }

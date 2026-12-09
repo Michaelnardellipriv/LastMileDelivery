@@ -53,6 +53,20 @@ func soloOperatore(r identita.Richiedente, azione string) error {
 	return nil
 }
 
+func soloCorriere(r identita.Richiedente) error {
+	if r.Ruolo != identita.Corriere {
+		return &errori.NonAutorizzato{Messaggio: "solo il corriere assegnato può registrare un tentativo"}
+	}
+	return nil
+}
+
+func soloOperatoreOCorriere(r identita.Richiedente, azione string) error {
+	if r.Ruolo != identita.Operatore && r.Ruolo != identita.Corriere {
+		return &errori.NonAutorizzato{Messaggio: "solo operatori logistici e corrieri possono " + azione}
+	}
+	return nil
+}
+
 func (s *Servizio) Crea(ctx context.Context, r identita.Richiedente, n NuovaSpedizione) (Spedizione, error) {
 	if err := soloOperatore(r, "creare una spedizione"); err != nil {
 		return Spedizione{}, err
@@ -114,6 +128,10 @@ func (s *Servizio) ModificaDati(ctx context.Context, r identita.Richiedente, id 
 	if err := soloOperatore(r, "modificare i dati di una spedizione"); err != nil {
 		return Spedizione{}, err
 	}
+	if d.CodOrdine != nil {
+		cod := strings.TrimSpace(*d.CodOrdine)
+		d.CodOrdine = &cod
+	}
 	if err := s.validaDati(d); err != nil {
 		return Spedizione{}, err
 	}
@@ -128,6 +146,9 @@ func (s *Servizio) validaDati(d DatiSpedizione) error {
 	if d.vuoti() {
 		e.Aggiungi("corpo", "indicare almeno un campo da modificare")
 		return e
+	}
+	if d.CodOrdine != nil {
+		controllaCodOrdine(e, *d.CodOrdine)
 	}
 	for campo, v := range map[string]*int64{
 		"id_cliente_mittente":     d.IDClienteMittente,
@@ -222,8 +243,8 @@ func decidiAssegnazione(reg configurazione.Regole, attuale Spedizione, idCorrier
 }
 
 func (s *Servizio) RegistraTentativo(ctx context.Context, r identita.Richiedente, id int64, t TentativoFallito) (Spedizione, error) {
-	if r.Ruolo != identita.Corriere {
-		return Spedizione{}, &errori.NonAutorizzato{Messaggio: "solo il corriere assegnato può registrare un tentativo"}
+	if err := soloCorriere(r); err != nil {
+		return Spedizione{}, err
 	}
 	reg, err := s.regole.Regole(ctx, r.IDSede)
 	if err != nil {
@@ -288,8 +309,8 @@ func decidiTentativo(reg configurazione.Regole, r identita.Richiedente, attuale 
 }
 
 func (s *Servizio) CambiaStato(ctx context.Context, r identita.Richiedente, id int64, c CambioStato) (Spedizione, error) {
-	if r.Ruolo != identita.Operatore && r.Ruolo != identita.Corriere {
-		return Spedizione{}, &errori.NonAutorizzato{Messaggio: "solo operatori logistici e corrieri possono cambiare lo stato"}
+	if err := soloOperatoreOCorriere(r, "cambiare lo stato"); err != nil {
+		return Spedizione{}, err
 	}
 	reg, err := s.regole.Regole(ctx, r.IDSede)
 	if err != nil {

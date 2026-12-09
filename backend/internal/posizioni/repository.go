@@ -122,7 +122,11 @@ func (r *Repository) Registra(ctx context.Context, idSede, idCorriere int64, lat
 	return intervallo, tx.Commit(ctx)
 }
 
-// Posizioni: l'ultima posizione dei corrieri della sede che hanno spedizioni in consegna.
+// Posizioni: l'ultima posizione dei corrieri della sede che hanno spedizioni in consegna,
+// solo se inviata nell'uscita in corso. L'uscita comincia con il passaggio a "in consegna"
+// più vecchio tra le spedizioni ancora in consegna del corriere (dallo storico): una
+// posizione precedente è di un'uscita già finita (consegna conclusa o spedizione riportata
+// in ritirata, UC8), quando il corriere aveva smesso di condividerla.
 func (r *Repository) Posizioni(ctx context.Context, idSede int64) ([]Posizione, error) {
 	db, err := r.db.PerSede(ctx, idSede)
 	if err != nil {
@@ -130,7 +134,10 @@ func (r *Repository) Posizioni(ctx context.Context, idSede int64) ([]Posizione, 
 	}
 	righe, err := db.Query(ctx, `
 		WITH attivi AS (
-			SELECT a.id_corriere, array_agg(s.id ORDER BY s.id) AS spedizioni
+			SELECT a.id_corriere, array_agg(s.id ORDER BY s.id) AS spedizioni,
+			       min((SELECT max(c.data_ora_cambiamento)
+			            FROM cambiamenti_spedizioni AS c
+			            WHERE c.id_spedizione = s.id AND c.valore_nuovo ->> 'stato' = 'in consegna')) AS inizio_uscita
 			FROM spedizioni AS s
 			JOIN assegnazioni AS a ON a.id = s.id_assegnazione_corrente
 			WHERE s.id_sede = $1 AND `+condizioneSpedizioneAttiva+`
@@ -141,6 +148,7 @@ func (r *Repository) Posizioni(ctx context.Context, idSede int64) ([]Posizione, 
 		       at.spedizioni
 		FROM attivi AS at
 		JOIN ultime_posizioni_corrieri AS p ON p.id_corriere = at.id_corriere AND p.id_sede = $1
+		WHERE p.rilevata_il >= at.inizio_uscita
 		ORDER BY at.id_corriere`, idSede)
 	if err != nil {
 		return nil, err

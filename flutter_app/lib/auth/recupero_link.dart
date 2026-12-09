@@ -2,7 +2,7 @@
 //
 // `tokenRecuperoDaLink` è l'unico punto in cui il token entra nell'app: `App` (main.dart) lo
 // osserva e, appena è valorizzato, mostra la pagina "nuova password" al posto di qualunque altra
-// schermata (login, area di un ruolo, demo), chiudendo prima le schermate aperte sopra la home.
+// schermata (login o area di un ruolo), chiudendo prima le schermate aperte sopra la home.
 // Così il link funziona sia con l'app chiusa (web: il token è già nell'URL all'avvio) sia con
 // l'app già aperta e un utente già loggato (nuovo URL / link profondo ricevuto mentre gira).
 import 'package:flutter/foundation.dart';

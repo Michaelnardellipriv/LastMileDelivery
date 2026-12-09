@@ -48,6 +48,11 @@ type rispostaPosizioni struct {
 }
 
 func (h *Handler) invia(w http.ResponseWriter, r *http.Request) {
+	// ruolo prima del corpo: chi non può fare l'operazione riceve 403, non le regole dei dati
+	if err := soloCorriere(identita.DalContesto(r.Context())); err != nil {
+		httpx.RispondiErrore(w, r, err)
+		return
+	}
 	var req richiestaPosizione
 	if !httpx.LeggiCorpo(w, r, &req) {
 		return

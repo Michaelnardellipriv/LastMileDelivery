@@ -1,5 +1,6 @@
 -- Database delle SPEDIZIONI (servizio spedizioni): spedizioni, assegnazioni, note,
--- tentativi, storico, impostazioni delle sedi, motivi e ultima posizione dei corrieri.
+-- tentativi, storico, impostazioni delle sedi e ultima posizione dei corrieri.
+-- I motivi pubblici sono nel database globale (servizio utenti), uguali per tutte le sedi.
 --
 -- Sedi, clienti, corrieri e operatori sono nel database globale (servizio utenti): qui ci
 -- sono solo i loro id, senza chiave esterna. Che esistano e che siano attivi lo controlla
@@ -13,7 +14,6 @@ DROP TABLE IF EXISTS chiavi_idempotenza        CASCADE;
 DROP TABLE IF EXISTS sessioni_revocate         CASCADE;
 DROP TABLE IF EXISTS ultime_posizioni_corrieri CASCADE;
 DROP TABLE IF EXISTS impostazioni              CASCADE;
-DROP TABLE IF EXISTS motivi                    CASCADE;
 DROP TABLE IF EXISTS cambiamenti_spedizioni    CASCADE;
 DROP TABLE IF EXISTS tentativi                 CASCADE;
 DROP TABLE IF EXISTS note                      CASCADE;
@@ -33,8 +33,7 @@ DROP TYPE IF EXISTS stato_spedizione           CASCADE;
 DROP TYPE IF EXISTS tipo_tentativo             CASCADE;
 
 
--- Tutte le chiavi primarie ed esterne sono BIGINT: con molte città le tabelle più
--- grandi (storico, note) supererebbero i 2,1 miliardi di righe di un INTEGER.
+
 
 CREATE TYPE tipo_tentativo AS ENUM ('consegna', 'ritiro');
 
@@ -67,7 +66,7 @@ CREATE TABLE assegnazioni (
     id_operatore BIGINT NOT NULL,
     id_corriere  BIGINT NOT NULL,
     creata_il    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    -- serve alla chiave esterna composta (assegnazione, sede) di spedizioni
+    -- un assegnazione appartiene a 1 sola sede 
     CONSTRAINT uq_assegnazioni_id_sede UNIQUE (id, id_sede)
 );
 
@@ -76,10 +75,7 @@ CREATE INDEX ix_assegnazioni_corriere ON assegnazioni (id_corriere);
 
 -- ===== Indirizzi di ritiro e consegna =====
 
--- Gli indirizzi delle spedizioni stanno qui, nel database del gruppo della loro sede: li
--- crea l'operatore (POST /api/indirizzi), sempre nella città della sua sede, crescono con
--- le spedizioni e non si modificano. Città, regione e nazione sono quelle della sede (nel
--- database globale, con l'indirizzo della sede stessa): qui c'è l'id della città.
+
 CREATE TABLE indirizzi (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id_sede      BIGINT       NOT NULL,
@@ -88,7 +84,7 @@ CREATE TABLE indirizzi (
     civico       VARCHAR(10)  NOT NULL,
     cod_postale  VARCHAR(10)  NOT NULL,
     creato_il    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    -- serve alle chiavi esterne composte (indirizzo, sede) delle spedizioni
+    -- un indirizzo appartiene ad una certa sede in una determinata citta 
     CONSTRAINT uq_indirizzi_id_sede UNIQUE (id, id_sede)
 );
 
@@ -98,8 +94,6 @@ CREATE UNIQUE INDEX uq_indirizzi_via_civico ON indirizzi (id_sede, lower(via), l
 
 CREATE TABLE spedizioni (
     id                            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    -- la sede che gestisce la spedizione e la sua città: ritiro e consegna sono lì.
-    -- Sede, città, clienti, operatori e indirizzi sono nel database globale: qui solo
     -- gli id; li controlla il servizio spedizioni prima di scrivere
     id_sede                       BIGINT NOT NULL,
     id_citta                      BIGINT NOT NULL,
@@ -149,12 +143,9 @@ CREATE TABLE spedizioni (
     CONSTRAINT ck_spedizioni_date_annullamento   CHECK (annullata_il IS NULL OR annullata_il >= creata_il),
     CONSTRAINT ck_spedizioni_date_ritiro         CHECK (ritirata_il IS NULL OR ritirata_il >= creata_il),
     -- prima del ritiro la data del ritiro non c'è
-    CONSTRAINT ck_spedizioni_ritiro_stato        CHECK (stato NOT IN ('creata', 'assegnata') OR ritirata_il IS NULL),
-    -- da 'assegnata' in poi serve l'assegnazione (e quindi il corriere);
-    -- possono non averla solo le spedizioni 'creata' e 'annullata'
-    CONSTRAINT ck_spedizioni_assegnazione_stato  CHECK (
-        stato IN ('creata', 'annullata') OR id_assegnazione_corrente IS NOT NULL
-    )
+    CONSTRAINT ck_spedizioni_ritiro_stato        CHECK (stato NOT IN ('creata', 'assegnata') OR ritirata_il IS NULL)
+    -- le regole del flusso (da quale stato a quale, chi può farlo, quando serve il corriere)
+    -- le controlla solo il backend (spedizioni/regole.go): qui restano i vincoli tra colonne
 );
 
 -- elenchi per sede, filtrati per stato e ordinati dalla più recente
@@ -213,7 +204,7 @@ CREATE TABLE cambiamenti_spedizioni (
     operazione               tipo_operazione_spedizione NOT NULL,
     valore_vecchio           JSONB NULL,
     valore_nuovo             JSONB NOT NULL,
-    modificato_il            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    data_ora_cambiamento     TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- autore: un corriere o un operatore (id del database globale)
     id_corriere              BIGINT NULL,
     id_operatore             BIGINT NULL,
@@ -224,10 +215,6 @@ CREATE TABLE cambiamenti_spedizioni (
         REFERENCES spedizioni (id, id_sede) ON UPDATE CASCADE ON DELETE RESTRICT,
     CONSTRAINT ck_cambiamenti_autore CHECK (
         num_nonnulls(id_corriere, id_operatore) = 1
-    ),
-    --check su annullamento e creazione che non le può fare un corriere
-    CONSTRAINT ck_cambiamenti_autore_operazione CHECK (
-        operazione = 'modifica' OR id_operatore IS NOT NULL
     ),
     -- mi assicuro che ci siano json chiave -> valore ad es. stato-> consegnata
     CONSTRAINT ck_cambiamenti_json_oggetti CHECK (
@@ -247,11 +234,11 @@ CREATE UNIQUE INDEX uq_cambiamenti_creazione
     ON cambiamenti_spedizioni (id_spedizione)
     WHERE operazione = 'creazione';
 
-CREATE INDEX ix_cambiamenti_spedizione ON cambiamenti_spedizioni (id_spedizione, modificato_il);
+CREATE INDEX ix_cambiamenti_spedizione ON cambiamenti_spedizioni (id_spedizione, data_ora_cambiamento);
 
 
 
-
+-- funzione trigger che si occupa di popolare lo storico del db 
 CREATE FUNCTION fn_traccia_cambiamenti_spedizioni()
 RETURNS trigger --funzione che si può collegare solo ad un trigger
 LANGUAGE plpgsql --definiscon il linguaggio che voglio usare per la funzione questo è il linguaggio procedurale di postgres
@@ -328,28 +315,6 @@ WHEN (OLD.* IS DISTINCT FROM NEW.*)
 EXECUTE FUNCTION fn_traccia_cambiamenti_spedizioni();
 
 
--- Una spedizione si può annullare solo se è ancora 'creata' o 'assegnata'.
--- Serve un trigger perché un CHECK vede solo la riga nuova, non lo stato precedente.
-CREATE FUNCTION fn_controlla_annullamento()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-    IF OLD.stato NOT IN ('creata', 'assegnata') THEN
-        RAISE EXCEPTION 'La spedizione % non può essere annullata: è nello stato "%"', NEW.id, OLD.stato
-            USING HINT = 'Si possono annullare solo spedizioni in stato "creata" o "assegnata".';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER trg_spedizioni_controlla_annullamento
-BEFORE UPDATE OF stato ON spedizioni
-FOR EACH ROW
-WHEN (NEW.stato = 'annullata' AND OLD.stato <> 'annullata')
-EXECUTE FUNCTION fn_controlla_annullamento();
-
-
 -- Lo storico è in sola scrittura: le righe non si possono modificare né cancellare.
 CREATE FUNCTION fn_blocca_modifica_storico()
 RETURNS trigger
@@ -382,46 +347,10 @@ CREATE TABLE impostazioni (
     -- tentativi falliti oltre i quali la spedizione va annullata (ritiro)
     -- o diventa 'non consegnata' (consegna)
     max_tentativi_ritiro        INTEGER NOT NULL DEFAULT 3,
-    max_tentativi_consegna      INTEGER NOT NULL DEFAULT 3,
-    modificate_il               TIMESTAMPTZ NOT NULL DEFAULT now(),
-    id_amministratore_modifica  BIGINT NULL,
-    -- sotto i 5 secondi il database si riempie, sopra l'ora la posizione non serve più
-    CONSTRAINT ck_impostazioni_intervallo CHECK (intervallo_posizione_sec BETWEEN 5 AND 3600),
-    CONSTRAINT ck_impostazioni_giorni     CHECK (giorni_visibilita_cliente BETWEEN 1 AND 365),
-    CONSTRAINT ck_impostazioni_ritiro     CHECK (max_tentativi_ritiro BETWEEN 1 AND 10),
-    CONSTRAINT ck_impostazioni_consegna   CHECK (max_tentativi_consegna BETWEEN 1 AND 10)
+    max_tentativi_consegna      INTEGER NOT NULL DEFAULT 3
+    -- i valori ammessi (intervallo, giorni, tentativi) li controlla il backend
+    -- (configurazione/servizio.go)
 );
-
--- Elenco dei motivi pubblici di tentativi falliti, annullamenti e perdite: è unico
--- per tutte le sedi. Un motivo non si cancella né si rinomina: si disattiva, così le
--- note che lo usano restano leggibili. Le note salvano il testo del motivo (note.motivo).
-CREATE TABLE motivi (
-    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    descrizione  VARCHAR(100) NOT NULL,
-    attivo       BOOLEAN      NOT NULL DEFAULT TRUE,
-    creato_il    TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    CONSTRAINT ck_motivi_descrizione CHECK (btrim(descrizione) <> '')
-);
-
-CREATE UNIQUE INDEX uq_motivi_descrizione ON motivi (lower(descrizione));
-
-INSERT INTO motivi (descrizione) VALUES
-    ('mittente assente'),
-    ('pacco non pronto'),
-    ('indirizzo di ritiro errato'),
-    ('destinatario assente'),
-    ('indirizzo errato'),
-    ('rifiutata dal destinatario'),
-    ('accesso impossibile'),
-    ('richiesta del mittente'),
-    ('richiesta del destinatario'),
-    ('dati della spedizione errati'),
-    ('ritiro non riuscito'),
-    ('smarrita in deposito'),
-    ('smarrita durante il trasporto'),
-    ('furto'),
-    ('altro');
-
 
 -- ===== Posizione dei corrieri (RF16) =====
 
@@ -449,6 +378,7 @@ CREATE INDEX ix_ultime_posizioni_sede ON ultime_posizioni_corrieri (id_sede);
 CREATE TABLE sessioni_revocate (
     id        CHAR(32)    PRIMARY KEY,
     scade_il  TIMESTAMPTZ NOT NULL,
+    -- motivo serve per il status code di risposta giusto
     motivo    VARCHAR(50) NOT NULL,
     creata_il TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -465,6 +395,7 @@ CREATE TABLE chiavi_idempotenza (
     chiave        TEXT        PRIMARY KEY,   -- ruolo:id:METODO percorso:Idempotency-Key
     hash_corpo    BYTEA       NOT NULL,
     stato_http    INTEGER     NULL,
+    -- per rimandare la stessa risposta se viene richiesta (per il backend)
     intestazioni  JSONB       NULL,
     corpo         BYTEA       NULL,
     creata_il     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -476,25 +407,23 @@ CREATE INDEX ix_chiavi_idempotenza_creata ON chiavi_idempotenza (creata_il);
 
 -- ===== Gruppo di sedi di questo database (mappa sede → database) =====
 
--- Le sedi sono divise in gruppi, ognuno con il suo database delle spedizioni (le città
--- grandi da sole, le piccole insieme): il gruppo di una sede è sedi.gruppo_spedizioni nel
--- database globale. Questa tabella dice quale gruppo tiene QUESTO database: il servizio
--- spedizioni la controlla all'avvio, così un URL sbagliato non mescola i dati di due
--- gruppi. Una sola riga.
+-- tabella che dice al db di quale gruppo fa parte cosi il backend puo verificare che il db a cui si è connesso
+-- fa parte del gruppo che pensa che sia 
 CREATE TABLE gruppo_database (
+    -- unica è la colonna di chiave primaria cui c'è un check che valga sempre true per fare in modo
+    -- che ci sia sempre una row nella table 
     unica   BOOLEAN  NOT NULL DEFAULT TRUE PRIMARY KEY,
+    -- identifica il gruppo di db a cui appartiene 
     codice  SMALLINT NOT NULL,
     CONSTRAINT ck_gruppo_database_unica  CHECK (unica),
     -- (codice + 1) × 10^12 resta sotto 2^53: gli id sono numeri esatti anche in JavaScript
     CONSTRAINT ck_gruppo_database_codice CHECK (codice BETWEEN 0 AND 9006)
 );
 
+-- di default il gruppo è lo 0
 INSERT INTO gruppo_database (codice) VALUES (0);
 
--- Imposta il gruppo di un database nuovo e fa partire gli id di ogni tabella da
--- gruppo × 10^12 + 1: dall'id di una spedizione si sa in quale database sta, e gli id non
--- si ripetono tra gruppi. Si esegue una volta, alla creazione del database
--- (db/gruppo_spedizioni.sh con GRUPPO_SPEDIZIONI), prima di qualunque dato.
+-- impostazione del gruppo corretto per il db usata dal docker file per il db per settare il gruppo specificato nella config
 CREATE FUNCTION fn_imposta_gruppo(p_codice INTEGER)
 RETURNS void
 LANGUAGE plpgsql
@@ -528,7 +457,7 @@ BEGIN
     END LOOP;
 END;
 $$;
-
+-- revoca l'uso della funzione a tutti gli utenti tranne l'utente proprietario del del db e i superutenti
 REVOKE ALL ON FUNCTION fn_imposta_gruppo(INTEGER) FROM PUBLIC;
 
 
@@ -541,6 +470,9 @@ REVOKE ALL ON FUNCTION fn_imposta_gruppo(INTEGER) FROM PUBLIC;
 -- Senza nessuna delle due (es. richiesta senza login) non si vede nessuna riga.
 -- NB: un superutente e chi ha BYPASSRLS ignorano queste regole: il backend deve
 -- collegarsi con un utente normale (vedi db/ruolo_applicazione.sh).
+
+
+--funzione che imposta la rlsc
 CREATE FUNCTION fn_sede_visibile(p_id_sede BIGINT)
 RETURNS BOOLEAN
 LANGUAGE sql

@@ -26,8 +26,8 @@ type Nota struct {
 var statiNoteCorriere = []Stato{Ritirata, InConsegna}
 
 func (s *Servizio) AggiungiNota(ctx context.Context, r identita.Richiedente, id int64, testo *string) (Nota, error) {
-	if r.Ruolo != identita.Operatore && r.Ruolo != identita.Corriere {
-		return Nota{}, &errori.NonAutorizzato{Messaggio: "solo operatori logistici e corrieri possono scrivere note"}
+	if err := soloOperatoreOCorriere(r, "scrivere note"); err != nil {
+		return Nota{}, err
 	}
 	e := &errori.Validazione{}
 	controllaNota(e, testo, "obbligatoria")

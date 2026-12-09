@@ -24,7 +24,7 @@ func esegui() error {
 	ctx, stop := avvio.Contesto()
 	defer stop()
 
-	cfg, err := avvio.Config(ctx, false)
+	cfg, err := avvio.Config(ctx)
 	if err != nil {
 		return err
 	}

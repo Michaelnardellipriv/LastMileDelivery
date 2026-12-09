@@ -54,18 +54,23 @@ type Gruppi struct {
 	pool       map[int]*pgxpool.Pool
 	codici     []int
 	mappa      MappaSedi
+	//la sync map puo essere usata da piu go routine contemporanemante in lettura 
 	sedi       sync.Map // id sede → gruppo: la mappa non cambia, quindi si tiene per sempre
 	verificati sync.Map // codice → true quando il database ha dichiarato il gruppo giusto
 }
 
 var errSedeNonTrovata = &errori.NonTrovato{Messaggio: "sede non trovata"}
 
-// NuoviGruppi: pool ha un database per gruppo e deve contenere il gruppo 0.
+// funzione che mi da la mappa sede ->  db spedizioni a cui collegarsi
+//la mappa dice in quale db sta la sede 
 func NuoviGruppi(pool map[int]*pgxpool.Pool, mappa MappaSedi) (*Gruppi, error) {
+	//controllo se ho la connessione al primo db spedizioni
 	if pool[0] == nil {
 		return nil, errors.New("manca il database delle spedizioni del gruppo 0")
 	}
+	//
 	g := &Gruppi{pool: pool, mappa: mappa}
+	//controllo che il numero del db sia giusto non negativo entro un certo range
 	for c := range pool {
 		if c < 0 || c > MassimoGruppo {
 			return nil, fmt.Errorf("gruppo %d: deve essere tra 0 e %d", c, MassimoGruppo)
@@ -73,12 +78,12 @@ func NuoviGruppi(pool map[int]*pgxpool.Pool, mappa MappaSedi) (*Gruppi, error) {
 		g.codici = append(g.codici, c)
 	}
 	sort.Ints(g.codici)
+	//ritorno l'oggetto gruppi
 	return g, nil
 }
 
 // Principale è il database del gruppo 0: tiene i dati di chi non ha una sede
-// (chiavi di idempotenza di amministratori e clienti) ed è la copia di riferimento dei
-// motivi.
+// (chiavi di idempotenza di amministratori e clienti).
 func (g *Gruppi) Principale() *pgxpool.Pool { return g.pool[0] }
 
 // Codici sono i gruppi configurati, in ordine.
@@ -217,9 +222,8 @@ func (g *Gruppi) Chiudi() {
 // database non migrato). Non si risolve aspettando: è un errore di configurazione.
 var ErrGruppoSbagliato = errors.New("database di un altro gruppo")
 
-// VerificaGruppo controlla che il database dichiari davvero quel gruppo (tabella
-// gruppo_database): un URL sbagliato metterebbe le spedizioni di un gruppo nel database di
-// un altro, con id che si ripetono. Se il database non risponde restituisce l'errore della
+// funzione che verifica se il gruppo di db selezionato esiste 
+// Se il database non risponde restituisce l'errore della
 // connessione (NonDisponibile: 503).
 func VerificaGruppo(ctx context.Context, db *pgxpool.Pool, codice int) error {
 	var dichiarato int
@@ -230,7 +234,7 @@ func VerificaGruppo(ctx context.Context, db *pgxpool.Pool, codice int) error {
 	case err != nil && NonDisponibile(err):
 		return err
 	case err != nil:
-		return fmt.Errorf("%w: gruppo %d, lettura di gruppo_database: %v (database da migrare con db/spedizioni/migrazione_gruppi.sql?)", ErrGruppoSbagliato, codice, err)
+		return fmt.Errorf("%w: gruppo %d, lettura di gruppo_database: %v (database creato con uno schema precedente alla 2.4.0?)", ErrGruppoSbagliato, codice, err)
 	case dichiarato != codice:
 		return fmt.Errorf("%w: l'URL del gruppo %d porta al database del gruppo %d", ErrGruppoSbagliato, codice, dichiarato)
 	}

@@ -197,15 +197,6 @@ class _ParametriCardState extends State<ParametriCard> {
             TextButton(onPressed: _carica, child: const Text('Riprova')),
           ])
         else if (imp != null) ...[
-          if (imp.modificateIl != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                'Ultima modifica: ${fmtDataOra(imp.modificateIl!)}'
-                '${imp.idAmministratoreModifica == null ? '' : ' · amministratore id ${imp.idAmministratoreModifica}'}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
           Wrap(spacing: 16, runSpacing: 16, children: [
             for (final v in _voci) _campi.campo(v.$1, v.$2, _errore, suggerimento: v.$3, larghezza: 400, tastiera: TextInputType.number),
           ]),
