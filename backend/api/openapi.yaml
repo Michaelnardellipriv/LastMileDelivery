@@ -2275,6 +2275,20 @@ components:
         nota: { type: string, minLength: 1, maxLength: 2000 }
       additionalProperties: false
 
+    Autore:
+      type: object
+      required: [ruolo, id]
+      properties:
+        ruolo: { type: string, enum: [operatore, corriere] }
+        id: { type: integer, format: int32 }
+
+    NuovaNota:
+      type: object
+      required: [nota]
+      properties:
+        nota: { type: string, minLength: 1, maxLength: 2000 }
+      additionalProperties: false
+
     Nota:
       type: object
       required: [id, is_interna, motivo, creata_il]
