@@ -4,7 +4,7 @@
 | :---- | :---- |
 | **Team** | *(GLS, Dennis Pasquali,Micheal Nardelli,Gianluca, Vivaldi,Mohammed Amine Reddad,Francesco Plateroti,Cristian Pellegrini)* |
 | **Cliente** | *Veloce24 S.r.l.* |
-| **Data** | 3/11/2026 |
+| **Data** | 23/09/2026 |
 
 *Ogni punto della richiesta cliente rimasto ambiguo va scritto qui come domanda, non deciso a intuito. Ciò che resta ambiguo non è un requisito: è una domanda da porre al cliente.*
 
@@ -50,9 +50,10 @@
 | fino a che stato l’operatore può modificare la spedizione assegnata? | finché non è in ritirata | perché altrimenti il corriere deve continuamente cambiare strada perdendo tempo |
 | come viene creato l’utente destinatario che deve accedere alle spedizioni? | l’operatore lo crea inserendolo e dandogli una pwd di default che gli viene comunicata via email | In questo modo l’utente entrerà solo con le sue credenziali e basta e nessun altro porta entrare illecitamente conoscendo la sua mail o nr d’ordine  |
 | l’utente mittente deve essere registrato nel db? per far capire subito agli operatori la spedizione a quale cliente mittente è collegata | si e viene inserito dagli operatori al momento della creazione della spedizione insieme al destinatario | in questo modo l’operatore sara facilitato nelle eventuali operazioni di reso |
-| se il corriere non riesce a consegnare la spedizione questa ritorna a ritirata o assegnata? | ritorna a ritirata da parte dell’operatore  | perche la spedizione era gia stata ritirata prima e può essere in questo stato riassegnata ad un altro operatore  |
 | per quali stati devono essere impostati i motivi e le note ? | vengono impostati per ogni tentativo di spedizione e ritiro e per le spedizioni perse non consegnate e annullate si deve mettere nota \+ motivo e solo il motivo è pubblico | perche ad ogni tentiativo fallito il cliente è interessato a capire perche il pacco non è stato ritirato o consegnato |
 | Operatore e corriere possono impostare note pubbliche oppure no? | sia l’operatore che il corriere possono aggiungere quante note interne vogliono, i motivi pubblici rimangono limitati ai possibili stati della spedizione e ai tentativi | in questo modo corriere ed operatore non aggiungono troppi motivi pubblici al cliente  |
 | il corriere manda la propria posizione quando la spedizione è in ritirata o in consegna ? | quando è in consegna  | si è deciso di utilizzare in consegna perché è in quello stato che il corriere decide di consegnare il pacco e recapitarlo mentre un pacco potrebbe essere ritirato oggi e consegnato domani  |
-| il reso viene fatto anche per le spedizioni annullate oltre che per le spedizioni perse e non consegnate ? | si  | perché in quelle annullate ci sono quelle nelle quali il cliente ha chiesto il reso non solo quelle nelle quali non è stato possibile effettuare il ritiro |
+| il reso viene fatto anche per le spedizioni annullate oltre che per le spedizioni perse e non consegnate ?  | si  | perché in quelle annullate ci sono quelle nelle quali il cliente ha chiesto il reso non solo quelle nelle quali non è stato possibile effettuare il ritiro |
+| Per rendere scalabile il db e quindi l'applicativo a che scenario bisogna pensare ?  | Abbiamo pensato al caso peggiore possibile prevedendo di separare i db per città e di tenerne uno globale per gli utenti  | In questo modo ho più database diversi per ogni città e quindi rendo l'applicativo più scalabile e ne tengo uno per gli utenti e i dati che servono all amministratore così non deve connettersi a tanti database diversi   |
+| Come deve essere gestito l’elenco dei motivi? | lo gestisce l’amministratore per tutti  | in questo modo gli operatori non inseriscono tantissimi motivi per nulla  |
 
